@@ -1,3 +1,4 @@
+from ..models.guards import internal
 import socket
 from unittest.mock import Mock, patch
 
@@ -77,7 +78,7 @@ class CaptureCase(AccountTestInvoicingCommon):
     def settled(self):
         # Test-only synthetic settlement, never call native processing.
         op = self.charge()
-        tx = self.env['payment.transaction'].sudo().create(dict(
+        tx = internal(self.env['payment.transaction']).create(dict(
             provider_id=self.provider.id, payment_method_id=self.token.payment_method_id.id,
             token_id=self.token.id, partner_id=self.partner_a.id, currency_id=self.usd.id,
             amount=50, reference='synthetic-sale', provider_reference='fixture-sale',
