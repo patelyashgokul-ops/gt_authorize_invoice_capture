@@ -1,0 +1,353 @@
+<odoo>
+  <menuitem id="root" name="Invoice Capture" groups="gt_authorize_invoice_capture.reader" sequence="65"/>
+  <record id="consent_list" model="ir.ui.view">
+    <field name="name">gt.authorize.consent.list</field>
+    <field name="model">gt.authorize.consent</field>
+    <field name="arch" type="xml">
+      <list edit="0" create="1" delete="0" default_order="id desc">
+        <field name="name"/>
+        <field name="partner_id"/>
+        <field name="token_id"/>
+        <field name="effective_date"/>
+        <field name="expiry_date"/>
+        <field name="company_id"/>
+        <field name="state" widget="badge"/>
+      </list>
+    </field>
+  </record>
+  <record id="consent_form" model="ir.ui.view">
+    <field name="name">gt.authorize.consent.form</field>
+    <field name="model">gt.authorize.consent</field>
+    <field name="arch" type="xml">
+      <form edit="0" create="1" delete="0" duplicate="0">
+        <header>
+          <button name="action_activate" string="Activate" type="object" groups="gt_authorize_invoice_capture.manager" invisible="not id or state not in ['draft']" confirm="Confirm that signed evidence and token belong to this merchant and customer."/>
+          <button name="action_revoke" string="Revoke" type="object" groups="gt_authorize_invoice_capture.operator" invisible="not id or state not in ['active']" confirm="Record customer withdrawal?"/>
+          <field name="state" widget="statusbar" readonly="1"/>
+        </header>
+        <sheet>
+          <group col="4">
+          <field name="partner_id" readonly="id != False"/>
+          <field name="token_id" readonly="id != False"/>
+          <field name="consent_type" readonly="id != False"/>
+          <field name="consent_date" readonly="id != False"/>
+          <field name="effective_date" readonly="id != False"/>
+          <field name="expiry_date" readonly="id != False"/>
+          <field name="evidence" readonly="id != False"/>
+          <field name="evidence_file" readonly="id != False"/>
+          <field name="limit_amount" readonly="id != False"/>
+          <field name="name" readonly="1"/>
+          <field name="company_id" readonly="1"/>
+          <field name="authorization_scope" readonly="1"/>
+          <field name="currency_id" readonly="1" invisible="1"/>
+          <field name="responsible_id" readonly="1"/>
+          <field name="approved_by" readonly="1"/>
+          <field name="approved_at" readonly="1"/>
+          <field name="revoked_by" readonly="1"/>
+          <field name="revoked_at" readonly="1"/>
+          <field name="revocation_reason" readonly="1"/>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="consent_search" model="ir.ui.view">
+    <field name="name">gt.authorize.consent.search</field>
+    <field name="model">gt.authorize.consent</field>
+    <field name="arch" type="xml">
+      <search>
+        <field name="name"/>
+        <field name="partner_id"/>
+        <field name="token_id"/>
+        <field name="company_id"/>
+        <field name="state"/>
+      </search>
+    </field>
+  </record>
+  <record id="consent_action" model="ir.actions.act_window">
+    <field name="name">Customer Consents</field>
+    <field name="res_model">gt.authorize.consent</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="consent_menu" parent="root" action="consent_action"/>
+  <record id="operation_list" model="ir.ui.view">
+    <field name="name">gt.authorize.operation.list</field>
+    <field name="model">gt.authorize.operation</field>
+    <field name="arch" type="xml">
+      <list edit="0" create="1" delete="0" default_order="id desc">
+        <field name="name"/>
+        <field name="invoice_id"/>
+        <field name="partner_id"/>
+        <field name="kind"/>
+        <field name="currency_id" column_invisible="True"/>
+        <field name="amount"/>
+        <field name="state" widget="badge"/>
+        <field name="processor_status"/>
+        <field name="accounting_status"/>
+        <field name="company_id"/>
+      </list>
+    </field>
+  </record>
+  <record id="operation_form" model="ir.ui.view">
+    <field name="name">gt.authorize.operation.form</field>
+    <field name="model">gt.authorize.operation</field>
+    <field name="arch" type="xml">
+      <form edit="0" create="1" delete="0" duplicate="0">
+        <header>
+          <button name="action_cancel" string="Cancel" type="object" groups="gt_authorize_invoice_capture.operator" invisible="not id or state not in ['draft']"/>
+          <field name="state" widget="statusbar" readonly="1"/>
+        </header>
+        <sheet>
+          <group col="4">
+          <field name="invoice_id" readonly="id != False"/>
+          <field name="consent_id" readonly="id != False"/>
+          <field name="kind" readonly="id != False"/>
+          <field name="amount" readonly="id != False"/>
+          <field name="name" readonly="1"/>
+          <field name="partner_id" readonly="1"/>
+          <field name="currency_id" readonly="1" invisible="1"/>
+          <field name="processor_status" readonly="1"/>
+          <field name="accounting_status" readonly="1"/>
+          <field name="company_id" readonly="1"/>
+          <field name="token_id" readonly="1"/>
+          <field name="environment" readonly="1"/>
+          <field name="residual" readonly="1"/>
+          <field name="processor_reference" readonly="1"/>
+          <field name="original_id" readonly="1"/>
+          <field name="original_reference" readonly="1"/>
+          <field name="transaction_id" readonly="1"/>
+          <field name="payment_id" readonly="1"/>
+          <field name="requested_by" readonly="1"/>
+          <field name="requested_at" readonly="1"/>
+          <field name="approved_by" readonly="1"/>
+          <field name="submitted_at" readonly="1"/>
+          <field name="responded_at" readonly="1"/>
+          <field name="verified_at" readonly="1"/>
+          <field name="error_code" readonly="1"/>
+          <field name="error_summary" readonly="1"/>
+          <field name="recovery_required" readonly="1"/>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="operation_search" model="ir.ui.view">
+    <field name="name">gt.authorize.operation.search</field>
+    <field name="model">gt.authorize.operation</field>
+    <field name="arch" type="xml">
+      <search>
+        <field name="name"/>
+        <field name="invoice_id"/>
+        <field name="partner_id"/>
+        <field name="company_id"/>
+        <field name="state"/>
+      </search>
+    </field>
+  </record>
+  <record id="operation_action" model="ir.actions.act_window">
+    <field name="name">Payment Operations</field>
+    <field name="res_model">gt.authorize.operation</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="operation_menu" parent="root" action="operation_action"/>
+  <record id="refund_request_list" model="ir.ui.view">
+    <field name="name">gt.authorize.refund.request.list</field>
+    <field name="model">gt.authorize.refund.request</field>
+    <field name="arch" type="xml">
+      <list edit="0" create="1" delete="0" default_order="id desc">
+        <field name="name"/>
+        <field name="original_id"/>
+        <field name="invoice_id"/>
+        <field name="partner_id"/>
+        <field name="currency_id" column_invisible="True"/>
+        <field name="amount"/>
+        <field name="company_id"/>
+        <field name="state" widget="badge"/>
+      </list>
+    </field>
+  </record>
+  <record id="refund_request_form" model="ir.ui.view">
+    <field name="name">gt.authorize.refund.request.form</field>
+    <field name="model">gt.authorize.refund.request</field>
+    <field name="arch" type="xml">
+      <form edit="0" create="1" delete="0" duplicate="0">
+        <header>
+          <button name="action_submit" string="Submit" type="object" groups="gt_authorize_invoice_capture.accountant" invisible="not id or state not in ['draft']"/>
+          <button name="action_approve" string="Approve" type="object" groups="gt_authorize_invoice_capture.manager" invisible="not id or state not in ['submitted']"/>
+          <button name="action_reject" string="Reject" type="object" groups="gt_authorize_invoice_capture.manager" invisible="not id or state not in ['submitted']"/>
+          <button name="action_cancel" string="Cancel" type="object" groups="gt_authorize_invoice_capture.accountant" invisible="not id or state not in ['draft','submitted','approved']"/>
+          <field name="state" widget="statusbar" readonly="1"/>
+        </header>
+        <sheet>
+          <group col="4">
+          <field name="original_id" readonly="id != False"/>
+          <field name="amount" readonly="id != False"/>
+          <field name="reason" readonly="id != False"/>
+          <field name="credit_note_id" readonly="id != False"/>
+          <field name="name" readonly="1"/>
+          <field name="invoice_id" readonly="1"/>
+          <field name="partner_id" readonly="1"/>
+          <field name="currency_id" readonly="1" invisible="1"/>
+          <field name="company_id" readonly="1"/>
+          <field name="transaction_id" readonly="1"/>
+          <field name="requested_by" readonly="1"/>
+          <field name="requested_at" readonly="1"/>
+          <field name="approved_by" readonly="1"/>
+          <field name="approved_at" readonly="1"/>
+          <field name="policy" readonly="1"/>
+          <field name="threshold" readonly="1"/>
+          <field name="operation_id" readonly="1"/>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="refund_request_search" model="ir.ui.view">
+    <field name="name">gt.authorize.refund.request.search</field>
+    <field name="model">gt.authorize.refund.request</field>
+    <field name="arch" type="xml">
+      <search>
+        <field name="name"/>
+        <field name="original_id"/>
+        <field name="invoice_id"/>
+        <field name="partner_id"/>
+        <field name="company_id"/>
+        <field name="state"/>
+      </search>
+    </field>
+  </record>
+  <record id="refund_request_action" model="ir.actions.act_window">
+    <field name="name">Refund Requests</field>
+    <field name="res_model">gt.authorize.refund.request</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="refund_request_menu" parent="root" action="refund_request_action"/>
+  <record id="exception_list" model="ir.ui.view">
+    <field name="name">gt.authorize.exception.list</field>
+    <field name="model">gt.authorize.exception</field>
+    <field name="arch" type="xml">
+      <list edit="0" create="0" delete="0" default_order="id desc">
+        <field name="name"/>
+        <field name="invoice_id"/>
+        <field name="operation_id"/>
+        <field name="category"/>
+        <field name="severity"/>
+        <field name="responsible_id"/>
+        <field name="state" widget="badge"/>
+        <field name="company_id"/>
+      </list>
+    </field>
+  </record>
+  <record id="exception_form" model="ir.ui.view">
+    <field name="name">gt.authorize.exception.form</field>
+    <field name="model">gt.authorize.exception</field>
+    <field name="arch" type="xml">
+      <form edit="0" create="0" delete="0" duplicate="0">
+        <header>
+
+          <field name="state" widget="statusbar" readonly="1"/>
+        </header>
+        <sheet>
+          <group col="4">
+          <field name="name" readonly="1"/>
+          <field name="invoice_id" readonly="1"/>
+          <field name="operation_id" readonly="1"/>
+          <field name="category" readonly="1"/>
+          <field name="severity" readonly="1"/>
+          <field name="responsible_id" readonly="1"/>
+          <field name="company_id" readonly="1"/>
+          <field name="create_date" readonly="1"/>
+          <field name="last_checked" readonly="1"/>
+          <field name="error_summary" readonly="1"/>
+          <field name="resolution_note" readonly="1"/>
+          <field name="resolved_by" readonly="1"/>
+          <field name="resolved_at" readonly="1"/>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="exception_search" model="ir.ui.view">
+    <field name="name">gt.authorize.exception.search</field>
+    <field name="model">gt.authorize.exception</field>
+    <field name="arch" type="xml">
+      <search>
+        <field name="name"/>
+        <field name="invoice_id"/>
+        <field name="operation_id"/>
+        <field name="responsible_id"/>
+        <field name="company_id"/>
+        <field name="state"/>
+      </search>
+    </field>
+  </record>
+  <record id="exception_action" model="ir.actions.act_window">
+    <field name="name">Exceptions</field>
+    <field name="res_model">gt.authorize.exception</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="exception_menu" parent="root" action="exception_action"/>
+  <record id="audit_event_list" model="ir.ui.view">
+    <field name="name">gt.authorize.audit.event.list</field>
+    <field name="model">gt.authorize.audit.event</field>
+    <field name="arch" type="xml">
+      <list edit="0" create="0" delete="0" default_order="id desc">
+        <field name="event_at"/>
+        <field name="event"/>
+        <field name="actor_id"/>
+        <field name="operation_id"/>
+        <field name="consent_id"/>
+        <field name="refund_id"/>
+        <field name="company_id"/>
+      </list>
+    </field>
+  </record>
+  <record id="audit_event_form" model="ir.ui.view">
+    <field name="name">gt.authorize.audit.event.form</field>
+    <field name="model">gt.authorize.audit.event</field>
+    <field name="arch" type="xml">
+      <form edit="0" create="0" delete="0" duplicate="0">
+        <header>
+
+          
+        </header>
+        <sheet>
+          <group col="4">
+          <field name="event_at" readonly="1"/>
+          <field name="event" readonly="1"/>
+          <field name="actor_id" readonly="1"/>
+          <field name="operation_id" readonly="1"/>
+          <field name="consent_id" readonly="1"/>
+          <field name="refund_id" readonly="1"/>
+          <field name="company_id" readonly="1"/>
+          <field name="name" readonly="1"/>
+          <field name="previous_state" readonly="1"/>
+          <field name="new_state" readonly="1"/>
+          <field name="summary" readonly="1"/>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="audit_event_search" model="ir.ui.view">
+    <field name="name">gt.authorize.audit.event.search</field>
+    <field name="model">gt.authorize.audit.event</field>
+    <field name="arch" type="xml">
+      <search>
+        <field name="name"/>
+        <field name="actor_id"/>
+        <field name="operation_id"/>
+        <field name="consent_id"/>
+        <field name="refund_id"/>
+        <field name="company_id"/>
+        <field name="event"/>
+      </search>
+    </field>
+  </record>
+  <record id="audit_event_action" model="ir.actions.act_window">
+    <field name="name">Audit History</field>
+    <field name="res_model">gt.authorize.audit.event</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="audit_event_menu" parent="root" action="audit_event_action" groups="gt_authorize_invoice_capture.auditor,gt_authorize_invoice_capture.manager"/>
+</odoo>

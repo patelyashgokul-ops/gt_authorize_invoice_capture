@@ -1,0 +1,22 @@
+<odoo>
+  <record id="reader" model="res.groups">
+    <field name="name">Payment Reader</field>
+    <field name="implied_ids" eval="[(4, ref('base.group_user'))]"/>
+  </record>
+  <record id="operator" model="res.groups">
+    <field name="name">Payment Operator</field>
+    <field name="implied_ids" eval="[(4, ref('reader')),(4, ref('account.group_account_invoice'))]"/>
+  </record>
+  <record id="accountant" model="res.groups">
+    <field name="name">Payment Accountant</field>
+    <field name="implied_ids" eval="[(4, ref('reader')),(4, ref('account.group_account_invoice'))]"/>
+  </record>
+  <record id="manager" model="res.groups">
+    <field name="name">Payment Manager</field>
+    <field name="implied_ids" eval="[(4, ref('operator')),(4, ref('accountant'))]"/>
+  </record>
+  <record id="auditor" model="res.groups">
+    <field name="name">Payment Auditor</field>
+    <field name="implied_ids" eval="[(4, ref('reader')),(4, ref('account.group_account_readonly'))]"/>
+  </record>
+</odoo>

@@ -8,7 +8,7 @@
     'price': 199.0,
     'currency': 'USD',
     'depends': ['account', 'payment', 'account_payment', 'payment_authorize', 'mail'],
-    'data': ['security/groups.xml', 'security/ir.access.csv', 'views/registers.xml'],
+    'data': ['security/groups.xml', 'security/ir.access.csv', 'views/registers.xml', 'views/native.xml'],
     'installable': True,
     'application': True,
 }
