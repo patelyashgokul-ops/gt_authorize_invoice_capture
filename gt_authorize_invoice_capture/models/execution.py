@@ -32,7 +32,7 @@ class Execution(models.Model):
         for op in self:
             op.capture_link = bool(op._capture_child())
             suffix = (op.token_id.sudo().payment_details or '')[-4:]
-            op.masked_card = 'Card •••• ' + (suffix if suffix.isdigit() else '')
+            op.masked_card = 'Card **** ' + (suffix if suffix.isdigit() else '')
 
     exception_ids = fields.One2many('gt.authorize.exception', 'operation_id')
     _merchant = models.Constraint('UNIQUE(merchant_ref)', 'Payment reference collision.')
