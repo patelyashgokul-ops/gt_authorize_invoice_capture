@@ -38,6 +38,10 @@ class Provider(models.Model):
                 if changed or not p.gt_scope:
                     changes['gt_scope'] = uuid4().hex
                 if changed:
+                    p.lock_for_update()
+                    require(not self.env['gt.authorize.operation'].sudo().search([
+                        ('provider_id', '=', p.id)]).filtered(lambda o: o._reserved()),
+                        'Resolve active payments before replacing this merchant.')
                     changes['gt_production'] = False
                     changes.setdefault('gt_enabled', False)
                 super(Provider, p).write(changes)
@@ -52,7 +56,7 @@ class Provider(models.Model):
     def _gt_configured(self):
         if self.gt_enabled:
             provider_ready(self)
-        require(not self.gt_production or self.is_live, 'Select a live provider first.')
+        require(not self.gt_production, 'Production execution is disabled.')
         require(self.gt_policy != 'threshold' or 0 < self.gt_threshold < float('inf'),
                 'Set a positive refund threshold.')
         self.env['gt.authorize.audit.event']._log(self, 'configuration')

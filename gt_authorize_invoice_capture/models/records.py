@@ -142,17 +142,17 @@ class Operation(models.Model):
     _inputs = {'invoice_id', 'consent_id', 'kind', 'amount'}
 
     uuid = fields.Char(required=True, readonly=True)
-    provider_id = link('payment.provider')
+    provider_id = link('payment.provider', index=True)
     scope = fields.Char(required=True)
     environment = fields.Selection(choices('sandbox production'), required=True)
     partner_id = link('res.partner')
-    invoice_id = link('account.move')
+    invoice_id = link('account.move', index=True)
     token_id = link('payment.token')
     consent_id = link('gt.authorize.consent')
     kind = fields.Selection(choices('authorize authorize_capture capture void refund'), required=True)
     original_id = link('gt.authorize.operation', False)
     child_ids = fields.One2many('gt.authorize.operation', 'original_id')
-    transaction_id = link('payment.transaction', False)
+    transaction_id = link('payment.transaction', False, index=True)
     payment_id = link('account.payment', False)
     amount = fields.Monetary(required=True)
     currency_id = link('res.currency')
@@ -160,7 +160,7 @@ class Operation(models.Model):
     processor_reference = fields.Char()
     original_reference = fields.Char()
     processor_status = fields.Selection(choices(
-        'not_submitted authorized captured_unsettled settled voided refund_pending refunded declined expired unknown'),
+        'not_submitted authorized captured_unsettled settled voided refund_pending refunded declined expired held unknown'),
         default='not_submitted', required=True)
     state = fields.Selection(choices(
         'draft awaiting_approval ready processing succeeded declined failed unknown cancelled'),
@@ -238,7 +238,7 @@ class Refund(models.Model):
 
     original_id = link('gt.authorize.operation')
     transaction_id = link('payment.transaction')
-    invoice_id = link('account.move')
+    invoice_id = link('account.move', index=True)
     partner_id = link('res.partner')
     credit_note_id = link('account.move', False)
     currency_id = link('res.currency')
@@ -333,7 +333,7 @@ class ExceptionRecord(models.Model):
     _description = 'Financial exception'
 
     operation_id = link('gt.authorize.operation')
-    invoice_id = link('account.move')
+    invoice_id = link('account.move', index=True)
     category = fields.Selection(choices(
         'unknown_processor_outcome duplicate_reference_conflict amount_mismatch currency_mismatch '
         'consent_invalid authorization_expired settlement_mismatch accounting_failure '
@@ -353,8 +353,8 @@ class ExceptionRecord(models.Model):
         return super(Protected, clean(self).sudo()).create({
             'name': 'EX-' + uuid4().hex, 'company_id': operation.company_id.id,
             'operation_id': operation.id, 'invoice_id': operation.invoice_id.id,
-            'category': category, 'severity': 'critical', 'responsible_id': self.env.uid,
-            'error_summary': category.replace('_', ' '),
+            'category': category, 'severity': 'critical', 'responsible_id': operation.requested_by.id,
+            'last_checked': fields.Datetime.now(), 'error_summary': category.replace('_', ' ') + '. Check processor and ledger before retrying.',
         })
 
 
@@ -367,7 +367,7 @@ class Audit(models.Model):
     actor_id = link('res.users')
     event_at = fields.Datetime(default=fields.Datetime.now)
     event = fields.Selection(choices('created activated revoked validated cancelled configuration '
-                                     'approval_requested approved policy_approved rejected'), required=True)
+                                     'approval_requested approved policy_approved rejected reserved claimed confirmed declined held unknown verified synchronized accounting accounting_failure released blocked stale duplicate'), required=True)
     previous_state = fields.Char()
     new_state = fields.Char()
     summary = fields.Char()

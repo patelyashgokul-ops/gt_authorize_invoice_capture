@@ -21,7 +21,7 @@ def access(record, role=None):
 
 
 def amount(currency, value, ceiling):
-    require(math.isfinite(value) and currency.compare_amounts(value, 0) > 0,
+    require(math.isfinite(value) and value == currency.round(value) and currency.compare_amounts(value, 0) > 0,
             'Enter a positive amount.')
     require(currency.compare_amounts(value, ceiling) <= 0, 'Amount exceeds the available balance.')
     return currency.round(value)
@@ -32,7 +32,7 @@ def provider_ready(provider):
         raise AccessError('Provider company is unavailable.')
     require(provider.active and provider.code == 'authorize' and provider.gt_enabled and provider.gt_scope,
             'Enable backend operations on an active Authorize.Net provider.')
-    require(not provider.is_live or provider.gt_production,
+    require(not provider.is_live,
             'This provider environment is disabled for backend payments.')
     require(provider.available_currency_ids == provider.env.ref('base.USD')
             and provider.company_id.currency_id == provider.available_currency_ids,
@@ -63,7 +63,7 @@ def validate_consent(c, effective=True):
 
 def validate_charge(invoice, consent, value, current=None):
     access(invoice, 'operator')
-    invoice.lock_for_update(allow_referencing=True)
+    invoice._gt_fence()
     validate_consent(consent)
     require(consent.state == 'active', 'Consent is not active.')
     require(invoice.move_type == 'out_invoice' and invoice.state == 'posted',
@@ -74,12 +74,12 @@ def validate_charge(invoice, consent, value, current=None):
     value = amount(currency, value, invoice.amount_residual)
     if consent.limit_amount:
         amount(currency, value, consent.limit_amount)
-    # Search the complete invoice history even if native transactions are restricted.
-    require(not invoice.sudo().transaction_ids.filtered(
-        lambda tx: tx.state in ('pending', 'authorized') or
-        (tx.state == 'done' and not tx.is_post_processed)), 'A native payment is outstanding.')
-    require(not invoice.env['gt.authorize.operation'].sudo().search_count([
-        ('invoice_id', '=', invoice.id), ('id', '!=', current.id if current else 0),
-        ('state', 'in', ['draft', 'awaiting_approval', 'ready', 'processing', 'unknown']),
-    ]), 'Another payment is reserved for this invoice.')
-    return value
+    ops = invoice.sudo().gt_operation_ids
+    own = (current.original_id or current) if current else None
+    other = ops.filtered(lambda o: o._reserved() and o != current and o != own)
+    require(not other.filtered(lambda o: o.processor_status != 'authorized' or o.state != 'succeeded'),
+            'Resolve outstanding payments first.')
+    native = invoice.sudo().transaction_ids - ops.transaction_id
+    require(not native.filtered(lambda tx: tx.state in ('draft', 'pending', 'authorized') or
+            tx.state == 'done' and not tx.is_post_processed), 'A native payment is outstanding.')
+    return amount(currency, value, invoice.amount_residual - sum(other.mapped('amount')))
