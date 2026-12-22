@@ -50,7 +50,7 @@ class Execution(models.Model):
     def _reserved(self):
         return (self.state in ('draft', 'awaiting_approval', 'ready', 'processing', 'unknown')
                 or self.accounting_status in ('pending', 'exception')
-                or self.processor_status == 'authorized' and not self._capture_child())
+                or self.processor_status == 'authorized' and not self._capture_child() and not self._active_void())
 
     def _digest(self):
         values = (self.uuid, self.kind, self.invoice_id.id, self.partner_id.id, self.company_id.id,
@@ -127,6 +127,7 @@ class Execution(models.Model):
         self._guard('manager', ['succeeded'])
         require(self.kind == 'authorize' and self.processor_status == 'authorized',
                 'Only open authorizations can be captured.')
+        require(not self.sudo()._active_void(), 'Void already requested.')
         if self._capture_child():
             self._audit('duplicate')
             return self._capture_child()._open_operation()
@@ -280,7 +281,7 @@ class Execution(models.Model):
     def action_verify_processor(self):
         access(self, 'manager')
         access(self.invoice_id)
-        require(self.state in ('unknown', 'succeeded') and not self._capture_child()
+        require(self.state in ('unknown', 'succeeded') and not self._capture_child() and not self.sudo()._active_void()
                 and self.processor_status not in ('settled', 'voided', 'expired'), 'Check the latest operation.')
         result = Gateway(clean(self).sudo()).verify()
         self._audit('verified')

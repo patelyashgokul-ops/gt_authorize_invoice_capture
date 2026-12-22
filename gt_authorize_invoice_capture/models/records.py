@@ -150,7 +150,7 @@ class Operation(models.Model):
     token_id = link('payment.token')
     consent_id = link('gt.authorize.consent')
     kind = fields.Selection(choices('authorize authorize_capture capture void refund'), required=True)
-    original_id = link('gt.authorize.operation', False)
+    original_id = link('gt.authorize.operation', False, index=True)
     child_ids = fields.One2many('gt.authorize.operation', 'original_id')
     transaction_id = link('payment.transaction', False, index=True)
     payment_id = link('account.payment', False)
@@ -219,7 +219,8 @@ class Operation(models.Model):
             tx = op.transaction_id
             if tx:
                 require(tx.provider_id == op.provider_id and tx.partner_id == op.partner_id
-                        and tx.currency_id == op.currency_id and op.invoice_id in tx.invoice_ids
+                        and tx.currency_id == op.currency_id and (op.kind == 'refund' and tx.source_transaction_id == parent.transaction_id
+                            or op.kind != 'refund' and op.invoice_id in tx.invoice_ids)
                         and tx.token_id == op.token_id and tx.provider_reference == op.processor_reference,
                         'Native transaction mismatch.')
             require(not op.payment_id or tx and tx.payment_id == op.payment_id, 'Payment mismatch.')
@@ -240,7 +241,7 @@ class Refund(models.Model):
     transaction_id = link('payment.transaction')
     invoice_id = link('account.move', index=True)
     partner_id = link('res.partner')
-    credit_note_id = link('account.move', False)
+    credit_note_id = link('account.move', False, index=True)
     currency_id = link('res.currency')
     amount = fields.Monetary(required=True)
     reason = fields.Selection(choices('returned_goods duplicate billing_error cancellation'), required=True)
@@ -248,7 +249,7 @@ class Refund(models.Model):
     requested_at = fields.Datetime(default=fields.Datetime.now)
     approved_by = link('res.users', False)
     approved_at = fields.Datetime()
-    policy = fields.Selection(choices('always threshold'))
+    policy = fields.Selection(choices('always threshold manager'))
     threshold = fields.Monetary()
     operation_id = link('gt.authorize.operation', False)
     state = fields.Selection(choices('draft submitted approved rejected processing completed cancelled exception'),
@@ -257,75 +258,6 @@ class Refund(models.Model):
     _reservation = models.UniqueIndex(
         "(original_id) WHERE state IN ('draft','submitted','approved','processing','exception')",
         'An open refund already reserves this payment.')
-
-    def _prepare(self, vals):
-        op = self.env['gt.authorize.operation'].browse(vals.get('original_id'))
-        access(op, 'accountant')
-        op.lock_for_update()
-        access(op.invoice_id)
-        access(op.partner_id)
-        access(op.token_id)
-        p = op.provider_id.sudo()
-        provider_ready(p)
-        require(op.kind in ('authorize_capture', 'capture') and op.state == 'succeeded'
-                and op.processor_status == 'settled' and op.transaction_id and op.processor_reference
-                and op.scope == p.gt_scope and op.company_id == p.company_id
-                and op.invoice_id.partner_id == op.partner_id and op.invoice_id.company_id == op.company_id
-                and op.currency_id == p.available_currency_ids and op.invoice_id.currency_id == op.currency_id,
-                'Select a verified settled payment.')
-        access(op.transaction_id)
-        op._check_owner()
-        require(op.transaction_id.state == 'done' and op.currency_id.compare_amounts(
-            op.amount, op.transaction_id.amount) == 0, 'Original transaction is inconsistent.')
-        used = sum(self.sudo().search([('original_id', '=', op.id),
-                                       ('state', '=', 'completed')]).mapped('amount'))
-        value = amount(op.currency_id, vals.get('amount') or 0, op.amount - used)
-        require(vals.get('reason'), 'Select a refund reason.')
-        if vals.get('credit_note_id'):
-            note = self.env['account.move'].browse(vals['credit_note_id'])
-            access(note)
-            require(note.move_type == 'out_refund' and note.state == 'posted'
-                    and note.reversed_entry_id == op.invoice_id and note.partner_id == op.partner_id
-                    and note.currency_id == op.currency_id and note.company_id == op.company_id,
-                    'Choose a posted credit note reversing the original invoice.')
-            amount(op.currency_id, value, note.amount_residual)
-        return dict(vals, amount=value, company_id=op.company_id.id, partner_id=op.partner_id.id,
-                    invoice_id=op.invoice_id.id, transaction_id=op.transaction_id.id,
-                    currency_id=op.currency_id.id, requested_by=self.env.uid,
-                    policy=p.gt_policy, threshold=p.gt_threshold)
-
-    def _review(self, states):
-        self._guard('accountant', states)
-        data = self._prepare({k: self[k].id if k.endswith('_id') else self[k] for k in self._inputs})
-        require(data['policy'] == self.policy and self.currency_id.compare_amounts(
-            self.threshold, data['threshold']) == 0, 'Policy changed. Cancel and replace the request.')
-
-    def action_submit(self):
-        self._review(['draft'])
-        require(self.requested_by == self.env.user, 'Only the maker may submit.')
-        if self.policy == 'threshold' and self.currency_id.compare_amounts(self.amount, self.threshold) < 0:
-            return self._change('policy_approved', state='approved', approved_at=fields.Datetime.now())
-        return self._change('approval_requested', state='submitted')
-
-    def action_approve(self):
-        access(self, 'manager')
-        self._review(['submitted'])
-        require(self.requested_by != self.env.user, 'A different manager must approve.')
-        return self._change('approved', state='approved', approved_by=self.env.uid,
-                            approved_at=fields.Datetime.now())
-
-    def action_reject(self):
-        self._guard('manager', ['submitted'])
-        access(self.invoice_id)
-        return self._change('rejected', state='rejected')
-
-    def action_cancel(self):
-        self._guard('accountant', ['draft', 'submitted', 'approved'])
-        access(self.invoice_id)
-        require(self.requested_by == self.env.user or self.env.user.has_group(
-            'gt_authorize_invoice_capture.manager'), 'Only the maker or manager may cancel.')
-        return self._change('cancelled', state='cancelled')
-
 
 class ExceptionRecord(models.Model):
     _name = 'gt.authorize.exception'
@@ -337,7 +269,10 @@ class ExceptionRecord(models.Model):
     category = fields.Selection(choices(
         'unknown_processor_outcome duplicate_reference_conflict amount_mismatch currency_mismatch '
         'consent_invalid authorization_expired settlement_mismatch accounting_failure '
-        'refund_balance_mismatch merchant_scope_mismatch'), required=True)
+        'refund_balance_mismatch merchant_scope_mismatch refund_amount_exceeded refund_window_expired '
+        'original_transaction_unverified refund_processor_unknown void_processor_unknown settlement_changed '
+        'refund_approval_invalid refund_profile_unavailable credit_note_allocation_conflict '
+        'refund_accounting_failure void_accounting_failure external_refund_discrepancy'), required=True)
     severity = fields.Selection(choices('warning critical'), required=True)
     responsible_id = link('res.users', False)
     last_checked = fields.Datetime()
@@ -351,6 +286,11 @@ class ExceptionRecord(models.Model):
         if not self.env.is_superuser():
             access(operation, 'manager')
         access(operation.invoice_id)
+        operation.lock_for_update()
+        existing = self.sudo().search([('operation_id', '=', operation.id), ('category', '=', category),
+                                       ('state', '!=', 'resolved')], limit=1)
+        if existing:
+            return existing
         return super(Protected, clean(self).sudo()).create({
             'name': 'EX-' + uuid4().hex, 'company_id': operation.company_id.id,
             'operation_id': operation.id, 'invoice_id': operation.invoice_id.id,
@@ -368,7 +308,7 @@ class Audit(models.Model):
     actor_id = link('res.users')
     event_at = fields.Datetime(default=fields.Datetime.now)
     event = fields.Selection(choices('created activated revoked validated cancelled configuration '
-                                     'approval_requested approved policy_approved rejected reserved claimed confirmed declined held unknown verified synchronized accounting accounting_failure released blocked stale duplicate capture_request authorization_request'), required=True)
+                                     'approval_requested approved policy_approved rejected reserved claimed confirmed declined held unknown verified synchronized accounting accounting_failure released blocked stale duplicate capture_request authorization_request void_request refund_request invalidated allocated'), required=True)
     previous_state = fields.Char()
     new_state = fields.Char()
     summary = fields.Char()

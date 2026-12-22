@@ -11,7 +11,7 @@ class Provider(models.Model):
 
     gt_enabled = fields.Boolean('Backend invoice operations', copy=False)
     gt_production = fields.Boolean('Permit production operations', copy=False)
-    gt_policy = fields.Selection([('always', 'Always'), ('threshold', 'At or above threshold')],
+    gt_policy = fields.Selection([('always', 'Always'), ('manager', 'Manager may request directly'), ('threshold', 'At or above threshold')],
                                  default='always', required=True, string='Refund approval')
     gt_threshold = fields.Float('Approval threshold (USD)', digits=(16, 2))
     gt_scope = fields.Char(copy=False, readonly=True)
