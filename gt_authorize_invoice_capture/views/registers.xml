@@ -149,7 +149,10 @@
         <group string="Reversals" invisible="kind in ['refund','void']" col="4">
             <field name="settled_at"/><field name="deadline"/><field name="balance_verified"/>
             <field name="confirmed_refunds"/><field name="reserved_refunds"/><field name="available_refund"/>
-            <field name="refund_count"/><field name="note_count"/>
+            <button name="action_open_related" string="Open Related Refunds" type="object" invisible="not refund_count"/>
+            <field name="refund_count"/>
+            <button name="action_open_related" string="Open Related Credit Notes" type="object" context="{'show_notes':True}" invisible="not note_count"/>
+            <field name="note_count"/>
             <field name="requests" colspan="4" readonly="1"><list><field name="name"/><field name="credit_note_id"/><field name="amount"/><field name="state"/><field name="operation_id"/></list></field>
           </group>
           <field name="void_reason" invisible="kind != 'void'"/>

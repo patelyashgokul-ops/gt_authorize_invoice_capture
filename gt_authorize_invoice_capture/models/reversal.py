@@ -97,7 +97,7 @@ class Original(models.Model):
                 'Review unexpected native transactions.')
         return Gateway(self)
 
-    def _evidence(self, current=None):
+    def _evidence(self, current=None, recovery=False):
         gateway = self._verified_origin(current)
         result = gateway.verify()
         require(result.status in (('authorized',) if self.kind == 'authorize'
@@ -133,6 +133,14 @@ class Original(models.Model):
             else:
                 require(child.state in ('failed', 'declined', 'cancelled'),
                         'Verify the unresolved refund first.')
+        if current and current.kind == 'refund':
+            matches = [(ref, row) for ref, row in credits.items() if row[2] == current.merchant_ref]
+            if recovery:
+                require(len(matches) == 1 and matches[0][1][0] == current.amount
+                        and (not current.processor_reference or matches[0][0] == current.processor_reference),
+                        'No unique refund match.')
+            else:
+                require(not matches, 'Processor order already exists.')
         total = self.currency_id.round(sum(row[0] for row in credits.values()))
         require(self.confirmed_refunds <= total <= self.amount, 'Conflicting refund totals.')
         self._change('verified', confirmed_refunds=total, balance_verified=True)
@@ -165,6 +173,13 @@ class Original(models.Model):
                     view_mode='form', target='new', context=dict(default_original_id=self.id,
                     default_mode=mode, default_amount=self.amount if mode == 'void' else
                     (0 if mode == 'partial' else self.available_refund)))
+
+    def action_open_related(self):
+        access(self, 'reader')
+        notes = self.env.context.get('show_notes')
+        records = self.requests.credit_note_id if notes else self.requests
+        return dict(type='ir.actions.act_window', res_model=records._name, view_mode='list,form',
+                    domain=[('id', 'in', records.ids)], context={'create': False})
 
     def _queue_reversal(self, reason, request=None):
         original = clean(self).sudo()
@@ -206,6 +221,8 @@ class Original(models.Model):
             require(actor.env.user.active and self.fingerprint == self._reversal_digest(), 'Intent changed.')
             self._check_owner()
             self.original_id._evidence(self)
+            require(now() - self.submitted_at < timedelta(minutes=4),
+                    'Dispatch review took too long. Verify again.')
             if self.kind == 'void':
                 require(self.original_id.processor_status in ('authorized', 'captured_unsettled')
                         and self.amount == self.original_id.amount and self.transaction_id == self.original_id.transaction_id,
@@ -303,7 +320,7 @@ class Original(models.Model):
             if op.kind == 'void':
                 result = parent._verified_origin(op).verify()
             else:
-                credits = parent._evidence(op)
+                credits = parent._evidence(op, recovery=True)
                 matches = [(ref, row) for ref, row in credits.items() if row[2] == op.merchant_ref]
                 if len(matches) == 1 and matches[0][1][0] == op.amount:
                     ref, row = matches[0]
@@ -358,6 +375,8 @@ class Original(models.Model):
                             and not pay.is_matched and pay.reconciled_invoice_ids == self.invoice_id,
                             'Review payment before cancellation.')
                     pay.action_cancel()
+                    tx._set_canceled(extra_allowed_states=('done',))
+                    require(tx.state == 'cancel', 'Native void synchronization failed.')
                     require(pay.move_id.state == 'cancel' and self.currency_id.is_zero(
                         before + self.amount - self.invoice_id.amount_residual), 'Review cancellation.')
                 self._change('accounting', accounting_status='completed', payment_id=pay.id,
@@ -416,6 +435,9 @@ class RefundRequest(models.Model):
         op = self.env[OP].browse(vals.get('original_id'))
         maker(op)
         access(op.invoice_id)
+        require(not op.sudo().requests.filtered(lambda r: r.state in (
+            'draft', 'submitted', 'approved', 'processing', 'exception')),
+            'Complete or cancel the existing request first.')
         op.sudo()._evidence()
         require(op.balance_verified and not op.reserved_refunds, 'Verify settled balance first.')
         value = amount(op.currency_id, vals.get('amount') or 0, op.available_refund)
@@ -565,6 +587,7 @@ class Wizard(models.TransientModel):
 
     def action_confirm(self):
         self.ensure_one()
+        require(self.exists(), 'Already submitted.')
         self.check_access('write')
         self.lock_for_update()
         op = self.original_id

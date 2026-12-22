@@ -241,7 +241,7 @@ class Refund(models.Model):
     transaction_id = link('payment.transaction')
     invoice_id = link('account.move', index=True)
     partner_id = link('res.partner')
-    credit_note_id = link('account.move', False, index=True)
+    credit_note_id = link('account.move', False)
     currency_id = link('res.currency')
     amount = fields.Monetary(required=True)
     reason = fields.Selection(choices('returned_goods duplicate billing_error cancellation'), required=True)
@@ -255,6 +255,7 @@ class Refund(models.Model):
     state = fields.Selection(choices('draft submitted approved rejected processing completed cancelled exception'),
                              required=True, default='draft')
     audit_ids = fields.One2many('gt.authorize.audit.event', 'refund_id')
+    _original_state = models.Index('(original_id, state)')
     _reservation = models.UniqueIndex(
         "(original_id) WHERE state IN ('draft','submitted','approved','processing','exception')",
         'An open refund already reserves this payment.')
