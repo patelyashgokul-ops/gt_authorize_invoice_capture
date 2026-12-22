@@ -28,7 +28,8 @@ def amount(currency, value, ceiling):
 
 
 def provider_ready(provider):
-    access(provider)
+    if provider.company_id not in provider.env.companies:
+        raise AccessError('Provider company is unavailable.')
     require(provider.active and provider.code == 'authorize' and provider.gt_enabled,
             'Enable backend operations on an active Authorize.Net provider.')
     require(provider.state == 'test' or provider.state == 'enabled' and provider.gt_production,
@@ -42,7 +43,7 @@ def provider_ready(provider):
 
 def validate_consent(c, effective=True):
     access(c)
-    p = c.provider_id
+    p = c.provider_id.sudo()
     provider_ready(p)
     access(c.partner_id)
     access(c.token_id)
@@ -82,3 +83,4 @@ def validate_charge(invoice, consent, value, current=None):
         ('state', 'in', ['draft', 'awaiting_approval', 'ready', 'processing', 'unknown']),
     ]), 'Another payment is reserved for this invoice.')
     return value
+
