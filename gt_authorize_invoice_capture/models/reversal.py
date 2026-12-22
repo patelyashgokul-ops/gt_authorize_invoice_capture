@@ -62,7 +62,7 @@ class Original(models.Model):
         return self.sudo().child_ids.filtered(lambda o: o.kind == 'void'
             and o.state not in ('failed', 'cancelled', 'declined'))
 
-    def _origin(self, current=None):
+    def _verified_origin(self, current=None):
         self.invoice_id._gt_fence()
         self.lock_for_update()
         p = self.provider_id
@@ -98,7 +98,7 @@ class Original(models.Model):
         return Gateway(self)
 
     def _evidence(self, current=None):
-        gateway = self._origin(current)
+        gateway = self._verified_origin(current)
         result = gateway.verify()
         require(result.status in (('authorized',) if self.kind == 'authorize'
                 else ('captured_unsettled', 'settled')), 'Original transaction cannot be verified.')
@@ -301,7 +301,7 @@ class Original(models.Model):
         result = Result()
         try:
             if op.kind == 'void':
-                result = parent._origin(op).verify()
+                result = parent._verified_origin(op).verify()
             else:
                 credits = parent._evidence(op)
                 matches = [(ref, row) for ref, row in credits.items() if row[2] == op.merchant_ref]
@@ -556,7 +556,7 @@ class Wizard(models.TransientModel):
     submitted_at = fields.Datetime(related='original_id.submitted_at')
     settled_at = fields.Datetime(related='original_id.settled_at')
     deadline = fields.Datetime(related='original_id.deadline')
-    original_amount = fields.Monetary(related='original_id.amount')
+    original_amount = fields.Monetary(string='Original amount', related='original_id.amount')
     confirmed_refunds = fields.Monetary(related='original_id.confirmed_refunds')
     reserved_refunds = fields.Monetary(related='original_id.reserved_refunds')
     available_refund = fields.Monetary(related='original_id.available_refund')
@@ -588,4 +588,5 @@ class Wizard(models.TransientModel):
             result = dict(type='ir.actions.act_window', res_model=REQUEST, res_id=req.id, view_mode='form')
         self.unlink()
         return result
+
 

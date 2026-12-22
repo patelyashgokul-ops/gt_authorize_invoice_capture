@@ -199,3 +199,83 @@ class TestReversal(CaptureCase):
             self.request(op, 1)
         self.assertFalse(self.calls)
 
+
+    def test_maker_and_replay(self):
+        op = self.settled()
+        self.provider.gt_policy = 'manager'
+        manager = op.with_user(self.manager)
+        action = manager.action_reversal('full')
+        wizard = manager.env[action['res_model']].with_context(action['context']).create(dict(
+            confirmed=True, reason='duplicate', evidence='RMA-521'))
+        req = self.refunds.browse(wizard.action_confirm()['res_id']).with_user(self.manager)
+        self.assertEqual(req.state, 'approved')
+        self.assertFalse(req.approved_by)
+        self.assertFalse(wizard.exists())
+        with self.assertRaises(AccessError):
+            req.with_context(gt_internal=True).write(dict(approved_by=self.manager.id))
+        with self.assertRaises(AccessError):
+            req.with_user(self.auditor).action_execute()
+        with self.assertRaises(AccessError):
+            req.with_user(self.other).action_execute()
+        with self.assertRaises(AccessError):
+            op.with_user(self.operator).action_reversal('void')
+        with self.assertRaises(ValidationError):
+            op.transaction_id._refund(10)
+        self.assertFalse(self.calls)
+
+    def test_incomplete_report(self):
+        op = self.settled()
+        original = Gateway._post
+
+        def truncated(gateway, method, **kw):
+            data = original(gateway, method, **kw)
+            if method == 'getTransactionList':
+                data['totalNumInResultSet'] += 1
+            return data
+
+        with patch.object(Gateway, '_post', truncated):
+            for _ in range(2):
+                op.with_user(self.manager).action_refresh_balance()
+        self.assertFalse(op.balance_verified)
+        self.assertEqual(len(op.exception_ids), 1)
+        self.assertFalse(self.calls)
+
+    def test_ambiguous(self):
+        op = self.settled()
+        req = self.request(op, 10)
+        req.action_execute()
+        self.lost = True
+        self.dispatch(req.operation_id)
+        self.credits['801'] = dict(self.credits['800'], transId='801')
+        req.operation_id.action_verify_processor()
+        self.assertEqual(req.operation_id.state, 'unknown')
+        self.assertEqual(op.reserved_refunds, 10)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_token_archived(self):
+        op = self.settled()
+        self.token.active = False
+        with self.assertRaises(ValidationError):
+            self.request(op, 1)
+        self.assertFalse(self.calls)
+
+    def test_note_limit(self):
+        op = self.settled()
+        note = self.invoice._reverse_moves()
+        if note.state == 'draft':
+            note.action_post()
+        self._register_payment(note, amount=80)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.request(op, 25, note)
+
+    def test_refund_decline(self):
+        op = self.settled()
+        req = self.request(op, 10)
+        req.action_execute()
+        child = req.operation_id.sudo()
+        child._claim()
+        child._apply_result(Result('declined', '910', 'declined'))
+        self.assertEqual(op.reserved_refunds, 0)
+        self.assertEqual(req.state, 'cancelled')
+        self.assertFalse(child.payment_id)
+
