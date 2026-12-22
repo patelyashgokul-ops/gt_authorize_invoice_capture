@@ -79,6 +79,8 @@
         <field name="invoice_id"/>
         <field name="partner_id"/>
         <field name="kind"/>
+        <field name="environment"/>
+        <field name="masked_card"/>
         <field name="currency_id" column_invisible="True"/>
         <field name="amount"/>
         <field name="state" widget="badge"/>
@@ -94,10 +96,10 @@
     <field name="arch" type="xml">
       <form edit="0" create="1" delete="0" duplicate="0">
         <header>
-          <button name="action_capture_authorized" type="object" string="Capture Authorized Payment" groups="gt_authorize_invoice_capture.manager" confirm="Collect the full authorized amount in sandbox?" invisible="kind != 'authorize' or processor_status != 'authorized' or child_ids"/>
-          <button name="action_verify_processor" type="object" string="Verify Processor Status" groups="gt_authorize_invoice_capture.manager" invisible="state not in ['unknown','succeeded'] or child_ids or processor_status in ['settled','voided','expired']"/>
+          <button name="action_capture_authorized" type="object" string="Capture Authorized Payment" groups="gt_authorize_invoice_capture.manager" confirm="Collect the full authorized amount in sandbox?" invisible="kind != 'authorize' or processor_status != 'authorized' or capture_link"/>
+          <button name="action_verify_processor" type="object" string="Verify Processor Status" groups="gt_authorize_invoice_capture.manager" invisible="state not in ['unknown','succeeded'] or capture_link or processor_status in ['settled','voided','expired']"/>
           <button name="action_retry_accounting" type="object" string="Retry Accounting" groups="gt_authorize_invoice_capture.manager" invisible="accounting_status != 'exception'"/>
-          <field name="child_ids" invisible="1"/>
+          <field name="capture_link" invisible="1"/>
           <button name="action_cancel" string="Cancel" type="object" groups="gt_authorize_invoice_capture.operator" invisible="not id or state not in ['draft']"/>
           <field name="state" widget="statusbar" readonly="1"/>
         </header>
@@ -113,7 +115,7 @@
           <field name="processor_status" readonly="1"/>
           <field name="accounting_status" readonly="1"/>
           <field name="company_id" readonly="1"/>
-          <field name="token_id" readonly="1"/>
+          <field name="masked_card" readonly="1"/>
           <field name="environment" readonly="1"/>
           <field name="residual" readonly="1"/>
           <field name="processor_reference" readonly="1"/>
@@ -150,14 +152,16 @@
         <field name="partner_id"/>
         <field name="company_id"/>
         <field name="state"/>
-      <filter name="authorized" string="Authorized" domain="[('processor_status','=','authorized')]"/>
-        <filter name="captured_unsettled" string="Captured Unsettled" domain="[('processor_status','=','captured_unsettled')]"/>
+      <filter name="awaiting_capture" string="Awaiting Capture" domain="[('processor_status','=','authorized'),('child_ids','=',False)]"/>
+        <filter name="captured" string="Captured" domain="[('processor_status','in',['captured_unsettled','settled'])]"/>
+        <filter name="authorized"  string="Authorized" domain="[('processor_status','=','authorized')]"/>
+        <filter name="captured_unsettled" string="Awaiting Settlement" domain="[('processor_status','=','captured_unsettled')]"/>
         <filter name="settled" string="Settled" domain="[('processor_status','=','settled')]"/>
         <filter name="declined" string="Declined" domain="[('processor_status','=','declined')]"/>
         <filter name="held" string="Held" domain="[('processor_status','=','held')]"/>
         <filter name="unknown" string="Unknown" domain="[('state','=','unknown')]"/>
-        <filter name="pending" string="Pending" domain="[('accounting_status','=','pending')]"/>
-        <filter name="exception" string="Exception" domain="[('accounting_status','=','exception')]"/>
+        <filter name="pending" string="Accounting Pending" domain="[('accounting_status','=','pending')]"/>
+        <filter name="exception" string="Accounting Exception" domain="[('accounting_status','=','exception')]"/>
         <filter name="sandbox" string="Sandbox" domain="[('environment','=','sandbox')]"/>
         <filter name="production" string="Production" domain="[('environment','=','production')]"/>
         </search>

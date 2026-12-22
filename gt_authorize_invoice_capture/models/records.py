@@ -160,7 +160,7 @@ class Operation(models.Model):
     processor_reference = fields.Char()
     original_reference = fields.Char()
     processor_status = fields.Selection(choices(
-        'not_submitted authorized captured_unsettled settled voided refund_pending refunded declined expired held unknown'),
+        'not_submitted authorized captured_by_child captured_unsettled settled voided refund_pending refunded declined expired held unknown'),
         default='not_submitted', required=True)
     state = fields.Selection(choices(
         'draft awaiting_approval ready processing succeeded declined failed unknown cancelled'),

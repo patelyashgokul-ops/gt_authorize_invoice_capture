@@ -246,3 +246,86 @@ class TestExecution(CaptureCase):
         self.assertEqual(classify(number='0').status, 'unknown')
         self.assertEqual(classify(ref='other').status, 'unknown')
         self.assertEqual(classify(errors=[{}]).status, 'unknown')
+
+    def test_transport(self):
+        op = self.queue()
+        op._claim()
+        gateway = op._prepare_dispatch()
+        with patch('requests.Session.post') as post:
+            response = post.return_value.__enter__.return_value
+            response.headers = {}
+            for status, raw in [(302,b'{}'),(500,b'{}'),(200,b'{'),(200,b'x'*1048577)]:
+                response.status_code = status
+                response.raw.read.return_value = raw
+                self.assertEqual(gateway.submit().status, 'unknown')
+            self.assertEqual(post.call_count, 4)
+            self.assertTrue(post.call_args.kwargs['verify'])
+            self.assertFalse(post.call_args.kwargs['allow_redirects'])
+            self.assertEqual(post.call_args.kwargs['timeout'], (4,15))
+            post.side_effect = RuntimeError('NEVER_LOG_THIS_PROFILE')
+            with self.assertNoLogs('odoo.addons.gt_authorize_invoice_capture', level='DEBUG'):
+                result = gateway.submit()
+                self.assertNotIn('NEVER_LOG', repr(result))
+
+    def test_authorization_window(self):
+        op = self.queue('authorize')
+        self.process(op)
+        op._change('validated', expires_at=fields.Datetime.now() - timedelta(seconds=1))
+        op.with_user(self.manager).action_capture_authorized()
+        self.assertFalse(op.child_ids)
+        self.assertTrue(op._reserved())
+        self.assertEqual(op.exception_ids.category, 'authorization_expired')
+        with self.assertRaises(ValidationError):
+            op.transaction_id._capture(20)
+
+    def test_merchant_and_environment(self):
+        self.second.write({'authorize_login':self.provider.authorize_login,'gt_enabled':True})
+        with self.assertRaises(ValidationError):
+            self.queue()
+        with self.assertRaises(ValidationError):
+            self.provider.write({'is_live':True,'gt_production':True,'gt_enabled':True})
+        with self.assertRaises(ValidationError):
+            self.provider.write({'gt_enabled':False})
+            self.queue()
+        with self.assertRaises(ValidationError):
+            self.env['payment.provider'].sudo().search([('code','!=','authorize')],limit=1).write({'gt_enabled': True})
+
+    def test_forgery(self):
+        w = self.wizard()
+        with self.assertRaises(AccessError):
+            w.with_user(self.outsider).action_submit()
+        with self.assertRaises(ValidationError):
+            w.amount = 0.009
+        w.consent_id = self.revoked
+        with self.assertRaises(ValidationError):
+            w.action_submit()
+        op = self.queue()
+        with self.assertRaises(AccessError):
+            op.with_user(self.other).with_context(allowed_company_ids=[self.b.id]).action_verify_processor()
+        with self.assertRaises(AccessError):
+            op.with_user(self.operator).write(dict(amount=1, state='succeeded'))
+        from odoo.orm.models import get_public_method
+        for name in ('_claim','_apply_result','_cron_dispatch','_account','_queue_payment'):
+            with self.assertRaises(AccessError):
+                get_public_method(op, name)
+
+    def test_uuid_constraint(self):
+        from psycopg2.errors import UniqueViolation
+        from odoo.tools import mute_logger
+        op = self.queue()
+        other = self.charge(20, self.partial)
+        with mute_logger('odoo.sql_db'), self.assertRaises(UniqueViolation), self.env.cr.savepoint():
+            self.env.cr.execute('UPDATE gt_authorize_operation SET uuid=%s WHERE id=%s', [op.uuid, other.id])
+
+    def test_processor_conflict(self):
+        op = self.queue()
+        self.process(op)
+        with patch.object(Gateway, '_post', return_value=self.details(op, 'settledSuccessfully', '999')):
+            op.with_user(self.manager).action_verify_processor()
+        self.assertEqual(op.processor_reference, '777')
+        self.assertEqual(op.processor_status, 'captured_unsettled')
+        self.assertTrue(op.exception_ids)
+        with patch.object(Gateway, '_post', return_value=self.details(op, 'settledSuccessfully')):
+            op.with_user(self.manager).action_verify_processor()
+        self.assertEqual(op.processor_status, 'settled')
+        self.assertFalse(op.payment_id.is_matched)

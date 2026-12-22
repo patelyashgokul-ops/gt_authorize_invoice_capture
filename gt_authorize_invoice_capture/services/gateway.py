@@ -139,7 +139,10 @@ class Gateway:
                 types.add(TYPES['authorize'])
                 if status != 'authorized':
                     types.add(TYPES['capture'])
-            if (identifier(tx['transId']) != number or tx['transactionType'] not in types
+            if (status == 'authorized' and tx['transactionType'] != TYPES['authorize']
+                    or status in ('authorized', 'captured_unsettled', 'settled')
+                    and str(tx.get('responseCode', '1')) != '1'
+                    or identifier(tx['transId']) != number or tx['transactionType'] not in types
                     or tx['order']['invoiceNumber'] != self.order
                     or Decimal(str(tx['authAmount'])) != Decimal(self.amount)
                     or tx.get('currencyCode', 'USD') != 'USD'

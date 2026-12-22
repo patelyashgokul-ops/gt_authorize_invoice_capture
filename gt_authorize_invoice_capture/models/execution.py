@@ -24,6 +24,16 @@ class Execution(models.Model):
     attempt = fields.Char(copy=False)
     authorized_at = fields.Datetime()
     expires_at = fields.Datetime()
+    capture_link = fields.Boolean(compute='_compute_capture_link')
+    masked_card = fields.Char(compute='_compute_capture_link')
+
+    @api.depends('child_ids.state', 'token_id.payment_details')
+    def _compute_capture_link(self):
+        for op in self:
+            op.capture_link = bool(op._capture_child())
+            suffix = (op.token_id.sudo().payment_details or '')[-4:]
+            op.masked_card = 'Card •••• ' + (suffix if suffix.isdigit() else '')
+
     exception_ids = fields.One2many('gt.authorize.exception', 'operation_id')
     _merchant = models.Constraint('UNIQUE(merchant_ref)', 'Payment reference collision.')
     _attempt = models.Constraint('UNIQUE(attempt)', 'Attempt already claimed.')
@@ -164,9 +174,11 @@ class Execution(models.Model):
             gateway = Gateway(self)
         except UserError:
             self._change('blocked', state='failed', error_summary='Preflight rejected. Check consent, journal and balance.')
-            self._issue('consent_invalid' if self.consent_id.state != 'active' else 'amount_mismatch')
+            self._issue('authorization_expired' if self.original_id and self.original_id.expires_at <= now()
+                        else 'consent_invalid' if self.consent_id.state != 'active' else 'amount_mismatch')
             if not self.original_id:
                 internal(self.transaction_id)._set_canceled()
+                self._audit('released')
             return
         self._audit('capture_request' if self.kind == 'capture' else 'authorization_request')
         return gateway
@@ -225,6 +237,8 @@ class Execution(models.Model):
             values.update(accounting_status='pending' if not self.payment_id else 'completed')
         require(tx.state == ('authorized' if status == 'authorized' else 'done'),
                 'Native state conflict.')
+        if status in CAPTURED and self.original_id:
+            self.original_id._change('synchronized', processor_status='captured_by_child')
         self._change('confirmed', state='succeeded', **values)
         self._audit('synchronized')
 
