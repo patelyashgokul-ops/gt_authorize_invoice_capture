@@ -57,6 +57,10 @@ class Transaction(models.Model):
 
     def _gt_before_send(self):
         self._gt_unmanaged()
+        for tx in self.sudo().filtered('provider_reference'):
+            require(not self.env['gt.authorize.operation'].sudo().search_count([
+                ('provider_id', '=', tx.provider_id.id),
+                ('processor_reference', '=', tx.provider_reference)]), 'Managed processor reference.')
         (self.sudo().invoice_ids | self.sudo().payment_id.invoice_ids)._gt_free()
 
     def _charge_with_token(self):
@@ -72,11 +76,11 @@ class Transaction(models.Model):
         return super()._capture(amount_to_capture)
 
     def _void(self, amount_to_void=None):
-        self._gt_unmanaged()
+        self._gt_before_send()
         return super()._void(amount_to_void)
 
     def _refund(self, amount_to_refund=None):
-        self._gt_unmanaged()
+        self._gt_before_send()
         return super()._refund(amount_to_refund)
 
     def _record(self, payment_data):

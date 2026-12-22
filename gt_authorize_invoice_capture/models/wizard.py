@@ -3,7 +3,8 @@ from odoo.exceptions import UserError
 
 from .execution import CAPTURED
 from .records import clean
-from ..services.validation import access, require, validate_consent, PREFIX
+from ..services.gateway import identifier
+from ..services.validation import amount as validate_amount, access, require, validate_consent, PREFIX
 
 
 class Invoice(models.Model):
@@ -62,6 +63,18 @@ class Wizard(models.TransientModel):
                              ('authorize_capture', 'Authorize and capture — collect payment')], required=True)
     confirmed = fields.Boolean('I confirm this sandbox operation and amount')
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        for vals in vals_list:
+            if 'amount' in vals:
+                validate_amount(self.env.ref('base.USD'), vals['amount'], vals['amount'])
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if 'amount' in vals:
+            validate_amount(self.env.ref('base.USD'), vals['amount'], vals['amount'])
+        return super().write(vals)
+
     def _eligible(self, inv):
         access(inv, 'operator')
         records = self.env['gt.authorize.consent'].search([
@@ -71,7 +84,8 @@ class Wizard(models.TransientModel):
         for c in records:
             try:
                 validate_consent(c)
-                valid |= c
+                if identifier(c.token_id.authorize_profile) and identifier(c.token_id.provider_ref):
+                    valid |= c
             except UserError:
                 continue
         return valid

@@ -48,7 +48,7 @@ class CaptureCase(AccountTestInvoicingCommon):
     def setup_provider(cls, company):
         p = cls.env['payment.provider'].sudo().with_company(company).search([
             ('code', '=', 'authorize'), ('company_id', '=', company.id)], limit=1)
-        p.write(dict(authorize_login='dummy', authorize_transaction_key='dummy',
+        p.write(dict(authorize_login=f'dummy{company.id}', authorize_transaction_key='dummy',
                      authorize_signature_key='00000000', authorize_client_key='dummy',
                      available_currency_ids=[Command.set(cls.usd.ids)], is_live=False))
         p.gt_enabled = True

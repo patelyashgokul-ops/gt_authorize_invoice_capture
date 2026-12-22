@@ -65,28 +65,45 @@ class Execution(models.Model):
         access(actor, 'operator')
         validate_charge(actor.invoice_id, actor.consent_id, actor.amount, actor)
         actor._journal()
+        provider = actor.provider_id.sudo()
+        require(not provider.with_context(active_test=False).search_count([
+            ('id', '!=', provider.id), ('code', '=', 'authorize'), ('is_live', '=', False),
+            ('authorize_login', '=ilike', provider.authorize_login)]),
+            'Resolve duplicate sandbox merchant configurations.')
+        if actor.original_id:
+            access(actor, 'manager')
         require(actor.environment == 'sandbox' and actor.scope == actor.token_id.gt_scope
                 and identifier(actor.token_id.authorize_profile) and identifier(actor.token_id.provider_ref)
                 and actor.consent_id.authorization_scope == 'staff_invoice_payments'
                 and actor.consent_id.approved_by and actor._digest() == actor.fingerprint,
                 'Check sandbox token identifiers and consent revision.')
+        require(actor.invoice_id.partner_id == actor.partner_id and actor.consent_id.token_id == actor.token_id
+                and actor.consent_id.provider_id == actor.provider_id, 'Payment ownership mismatch.')
         if self.original_id:
             parent = self.original_id
             require(parent.processor_status == 'authorized' and parent.expires_at > now()
                     and parent.amount == self.amount and parent.consent_id == self.consent_id
                     and parent.transaction_id.state == 'authorized', 'Authorization unavailable.')
         self._check_owner()
+        tx = self.transaction_id
+        if tx:
+            require(tx.amount == self.amount and tx.invoice_ids == self.invoice_id and not tx.payment_id
+                    and tx.state == ('authorized' if self.original_id else 'draft'),
+                    'Native transaction is no longer eligible.')
 
     def _queue_payment(self, submission):
+        self.env.cr.execute('UPDATE payment_provider SET write_date=write_date WHERE id=%s',
+                            [self.provider_id.id])
         self._change('reserved', state='ready', submission=submission, fingerprint=self._digest(),
                      merchant_ref=secrets.token_hex(10))
         self._validate()
+        self._audit('validated')
         if not self.original_id:
             tx = internal(clean(self.env['payment.transaction'])).create(dict(
                 provider_id=self.provider_id.id, partner_id=self.partner_id.id,
                 currency_id=self.currency_id.id, token_id=self.token_id.id, amount=self.amount,
                 payment_method_id=self.token_id.payment_method_id.id, operation='offline',
-                invoice_ids=[Command.set(self.invoice_id.ids)], reference='GT-' + self.merchant_ref))
+                invoice_ids=[Command.set(self.invoice_id.ids)], reference=self.merchant_ref))
             self._change('synchronized', transaction_id=tx.id)
         return self._open_operation()
 
@@ -129,23 +146,30 @@ class Execution(models.Model):
         self.lock_for_update()
         if self.state != 'ready' or self.attempt:
             return
+        require(self.submission and self.fingerprint and self.merchant_ref and self.transaction_id,
+                'Missing dispatch identity.')
         self._change('claimed', state='processing', attempt=uuid4().hex, submitted_at=now())
         return self.attempt
 
     def _prepare_dispatch(self):
         if self.original_id:
-            evidence = Gateway(self).verify()
+            try:
+                evidence = Gateway(self).verify()
+            except UserError:
+                return Result(reason='scope_unavailable')
             if evidence.status != 'authorized':
                 return evidence if evidence.status in CAPTURED + ('voided', 'expired') else Result()
         try:
             self._validate()
+            gateway = Gateway(self)
         except UserError:
             self._change('blocked', state='failed', error_summary='Preflight rejected. Check consent, journal and balance.')
             self._issue('consent_invalid' if self.consent_id.state != 'active' else 'amount_mismatch')
             if not self.original_id:
                 internal(self.transaction_id)._set_canceled()
             return
-        return Gateway(self)
+        self._audit('capture_request' if self.kind == 'capture' else 'authorization_request')
+        return gateway
 
     def _apply_result(self, result, verification=False):
         self.invoice_id._gt_fence()
@@ -163,6 +187,8 @@ class Execution(models.Model):
         if self.processor_status in CAPTURED and status not in CAPTURED:
             self._issue('settlement_mismatch')
             return
+        if status == 'authorized' and self.kind != 'authorize':
+            status = 'unknown'
         if self.original_id and status in ('authorized', 'declined'):
             status = 'unknown'
         if self.processor_status == 'authorized' and status == 'declined':
@@ -197,6 +223,8 @@ class Execution(models.Model):
             if tx.state != 'done':
                 tx._set_done()
             values.update(accounting_status='pending' if not self.payment_id else 'completed')
+        require(tx.state == ('authorized' if status == 'authorized' else 'done'),
+                'Native state conflict.')
         self._change('confirmed', state='succeeded', **values)
         self._audit('synchronized')
 
@@ -240,7 +268,7 @@ class Execution(models.Model):
         access(self.invoice_id)
         require(self.state in ('unknown', 'succeeded') and not self._capture_child()
                 and self.processor_status not in ('settled', 'voided', 'expired'), 'Check the latest operation.')
-        result = Gateway(self.sudo()).verify()
+        result = Gateway(clean(self).sudo()).verify()
         self._audit('verified')
         clean(self).sudo()._apply_result(result, verification=True)
 

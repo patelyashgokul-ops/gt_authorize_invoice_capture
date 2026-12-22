@@ -8,7 +8,7 @@
         <page string="Invoice Capture" invisible="code != 'authorize'" groups="base.group_system">
           <group>
             <field name="gt_enabled"/>
-            <field name="gt_production" invisible="not is_live"/>
+            <field name="gt_production" readonly="1" invisible="not is_live"/>
             <field name="gt_policy"/>
             <field name="gt_threshold" invisible="gt_policy != 'threshold'"/>
             <field name="gt_scope" readonly="1"/>

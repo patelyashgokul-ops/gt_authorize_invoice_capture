@@ -368,7 +368,7 @@ class Audit(models.Model):
     actor_id = link('res.users')
     event_at = fields.Datetime(default=fields.Datetime.now)
     event = fields.Selection(choices('created activated revoked validated cancelled configuration '
-                                     'approval_requested approved policy_approved rejected reserved claimed confirmed declined held unknown verified synchronized accounting accounting_failure released blocked stale duplicate'), required=True)
+                                     'approval_requested approved policy_approved rejected reserved claimed confirmed declined held unknown verified synchronized accounting accounting_failure released blocked stale duplicate capture_request authorization_request'), required=True)
     previous_state = fields.Char()
     new_state = fields.Char()
     summary = fields.Char()
@@ -382,7 +382,8 @@ class Audit(models.Model):
         key = {'gt.authorize.operation': 'operation_id', 'gt.authorize.consent': 'consent_id',
                'gt.authorize.refund.request': 'refund_id', 'payment.provider': 'provider_id'}[record._name]
         super(Protected, clean(self).sudo()).create({
-            'name': 'EV-' + uuid4().hex, 'actor_id': self.env.uid, key: record.id,
+            'name': 'EV-' + uuid4().hex, 'actor_id': (record.requested_by.id if key == 'operation_id'
+                and self.env.uid == 1 else self.env.uid), key: record.id,
             'company_id': record.company_id.id, 'previous_state': old, 'new_state': ('live' if record.is_live else 'test') if key == 'provider_id' else record.state,
             'event': event, 'summary': event.replace('_', ' ').capitalize(),
         })
