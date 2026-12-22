@@ -32,7 +32,7 @@ def provider_ready(provider):
         raise AccessError('Provider company is unavailable.')
     require(provider.active and provider.code == 'authorize' and provider.gt_enabled,
             'Enable backend operations on an active Authorize.Net provider.')
-    require(provider.state == 'test' or provider.state == 'enabled' and provider.gt_production,
+    require(not provider.is_live or provider.gt_production,
             'This provider environment is disabled for backend payments.')
     require(provider.available_currency_ids == provider.env.ref('base.USD')
             and provider.company_id.currency_id == provider.available_currency_ids,

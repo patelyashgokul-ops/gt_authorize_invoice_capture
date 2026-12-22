@@ -187,7 +187,7 @@ class Operation(models.Model):
         value = validate_charge(inv, c, vals.get('amount') or 0)
         return dict(vals, uuid=str(uuid4()), amount=value, requested_by=self.env.uid,
                     provider_id=c.provider_id.id, scope=c.scope, company_id=c.company_id.id,
-                    environment='sandbox' if c.provider_id.sudo().state == 'test' else 'production',
+                    environment='sandbox' if not c.provider_id.sudo().is_live else 'production',
                     partner_id=c.partner_id.id, token_id=c.token_id.id, currency_id=c.currency_id.id,
                     residual=inv.amount_residual)
 
@@ -376,6 +376,6 @@ class Audit(models.Model):
                'gt.authorize.refund.request': 'refund_id', 'payment.provider': 'provider_id'}[record._name]
         super(Protected, clean(self).sudo()).create({
             'name': 'EV-' + uuid4().hex, 'actor_id': self.env.uid, key: record.id,
-            'company_id': record.company_id.id, 'previous_state': old, 'new_state': record.state,
+            'company_id': record.company_id.id, 'previous_state': old, 'new_state': ('live' if record.is_live else 'test') if key == 'provider_id' else record.state,
             'event': event, 'summary': event.replace('_', ' ').capitalize(),
         })

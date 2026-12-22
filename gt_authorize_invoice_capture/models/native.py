@@ -26,7 +26,7 @@ class Provider(models.Model):
     def write(self, vals):
         if 'gt_scope' in vals:
             raise AccessError('Merchant identifiers are generated internally.')
-        rotate = {'authorize_login', 'company_id', 'state', 'code'} & vals.keys()
+        rotate = {'authorize_login', 'company_id', 'is_live', 'code'} & vals.keys()
         settings = {'gt_enabled', 'gt_production', 'gt_policy', 'gt_threshold'} & vals.keys()
         if rotate:
             for p in self:
@@ -43,7 +43,7 @@ class Provider(models.Model):
     def _gt_configured(self):
         if self.gt_enabled:
             provider_ready(self)
-        require(not self.gt_production or self.state == 'enabled', 'Select a live provider first.')
+        require(not self.gt_production or self.is_live, 'Select a live provider first.')
         require(self.gt_policy != 'threshold' or 0 < self.gt_threshold < float('inf'),
                 'Set a positive refund threshold.')
         self.env['gt.authorize.audit.event']._log(self, 'configuration')
