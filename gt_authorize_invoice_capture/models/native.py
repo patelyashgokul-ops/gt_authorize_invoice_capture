@@ -14,7 +14,8 @@ class Provider(models.Model):
     gt_policy = fields.Selection([('always', 'Always'), ('threshold', 'At or above threshold')],
                                  default='always', required=True, string='Refund approval')
     gt_threshold = fields.Float('Approval threshold (USD)', digits=(16, 2))
-    gt_scope = fields.Char(default=lambda self: uuid4().hex, copy=False, readonly=True)
+    gt_scope = fields.Char(copy=False, readonly=True)
+    _gt_unique_scope = models.Constraint('UNIQUE(gt_scope)', 'Merchant scope must be unique.')
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -28,14 +29,22 @@ class Provider(models.Model):
             raise AccessError('Merchant identifiers are generated internally.')
         rotate = {'authorize_login', 'company_id', 'is_live', 'code'} & vals.keys()
         settings = {'gt_enabled', 'gt_production', 'gt_policy', 'gt_threshold'} & vals.keys()
-        if rotate:
+        if vals.get('active') is False:
+            vals = dict(vals, gt_enabled=False, gt_production=False)
+        if rotate or settings:
             for p in self:
-                changes = dict(vals, gt_scope=uuid4().hex, gt_production=False)
-                changes.setdefault('gt_enabled', False)
+                changes = dict(vals)
+                changed = any((p[k].id if k == 'company_id' else p[k]) != vals[k] for k in rotate)
+                if changed or not p.gt_scope:
+                    changes['gt_scope'] = uuid4().hex
+                if changed:
+                    changes['gt_production'] = False
+                    changes.setdefault('gt_enabled', False)
                 super(Provider, p).write(changes)
         else:
             super().write(vals)
-        if settings or rotate or 'available_currency_ids' in vals:
+        if settings or rotate or {'available_currency_ids', 'active', 'authorize_transaction_key',
+                                  'authorize_signature_key'} & vals.keys():
             for p in self.filtered(lambda r: r.code == 'authorize' or r.gt_enabled):
                 p._gt_configured()
         return True

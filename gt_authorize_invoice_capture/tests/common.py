@@ -10,10 +10,10 @@ from ..services.gateway import Gateway
 class CaptureCase(AccountTestInvoicingCommon):
     @classmethod
     def setUpClass(cls):
+        super().setUpClass()
         guard = patch.object(socket.socket, 'connect', side_effect=AssertionError('Network blocked'))
         cls.network = guard.start()
         cls.addClassCleanup(guard.stop)
-        super().setUpClass()
         cls.gateway = Mock(spec_set=Gateway)
         cls.usd = cls.env.ref('base.USD')
         cls.a = cls.env.company

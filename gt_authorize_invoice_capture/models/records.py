@@ -24,7 +24,12 @@ class Protected(models.AbstractModel):
     _name = 'gt.authorize.protected'
     _description = 'Controlled payment record'
     _inputs = frozenset()
-    _role = 'operator'
+    def _add_missing_default_values(self, values):
+        # Keep per-user ir.default values out of protected workflow fields.
+        return {key: field.default(self) for key, field in self._fields.items()
+                if field.default and key not in values and key in ('state', 'processor_status', 'accounting_status', 'event_at',
+                                                'requested_at', 'consent_type', 'authorization_scope',
+                                                'consent_date', 'effective_date')} | values
 
     name = fields.Char(required=True, readonly=True, copy=False)
     company_id = link('res.company', readonly=True)
@@ -104,10 +109,10 @@ class Consent(models.Model):
         if vals.get('evidence'):
             require(re.fullmatch(r'DOC-[A-Z]{6,32}', vals['evidence']), 'Enter a valid document locator.')
         if vals.get('evidence_file'):
-            require(vals.get('evidence') and vals['evidence_file'] in (
-                base64.b64encode(('SIGNED ' + vals['evidence']).encode()),
-                base64.b64encode(('SIGNED ' + vals['evidence']).encode()).decode()),
+            receipt = self._fields['evidence_file'].convert_to_cache(vals['evidence_file'], self)
+            require(vals.get('evidence') and receipt.content == ('SIGNED ' + vals['evidence']).encode(),
                 'Only a plain signed document receipt matching the locator is permitted.')
+            vals['evidence_file'] = base64.b64encode(receipt.content).decode()
         return dict(vals, company_id=p.company_id.id, provider_id=p.id, scope=p.gt_scope,
                     currency_id=self.env.ref('base.USD').id, responsible_id=self.env.uid)
 

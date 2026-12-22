@@ -121,13 +121,13 @@ class TestFoundation(CaptureCase):
     def test_access(self):
         vals = dict(invoice_id=self.invoice.id, amount=25, consent_id=self.active.id, kind='authorize')
         with self.assertRaises(AccessError):
-            self.operations.with_user(self.outside_user()).create(vals)
+            self.operations.with_user(self.outsider).create(vals)
         with self.assertRaises(AccessError):
             self.operations.create(dict(vals, state='succeeded'))
         op = self.operations.with_context(default_state='succeeded').create(vals)
         self.assertEqual(op.state, 'draft')
         with self.assertRaises(AccessError):
-            op.with_user(self.outside_user()).action_cancel()
+            op.with_user(self.outsider).action_cancel()
         with self.assertRaises(AccessError):
             op.with_user(self.other).with_context(allowed_company_ids=[self.b.id]).read(['amount'])
         with self.assertRaises(AccessError):
@@ -137,16 +137,13 @@ class TestFoundation(CaptureCase):
         with self.assertRaises(AccessError):
             op.unlink()
 
-    def outside_user(self):
-        return self.outsider
-
     def test_evidence(self):
-        receipt = base64.b64encode(b'SIGNED DOC-SIGNED')
+        receipt = base64.b64encode(b'SIGNED DOC-SIGNED').decode()
         rec = self.consent(evidence_file=receipt)
         with self.assertRaises(AccessError):
             rec.with_user(self.other).with_context(allowed_company_ids=[self.b.id]).read(['evidence_file'])
         with self.assertRaises(ValidationError):
-            self.consent(evidence_file=base64.b64encode(b'unapproved content'))
+            self.consent(evidence_file=base64.b64encode(b'unapproved content').decode())
         with self.assertRaises(ValidationError):
             self.consent(evidence='CVV 000')
 
