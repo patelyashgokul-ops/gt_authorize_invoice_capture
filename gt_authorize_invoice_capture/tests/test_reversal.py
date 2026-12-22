@@ -283,3 +283,117 @@ class TestReversal(CaptureCase):
         self.assertEqual(req.state, 'cancelled')
         self.assertFalse(child.payment_id)
 
+
+    def test_gateway_contract(self):
+        from ..services.gateway import normalize
+        op = self.settled()
+        req = self.request(op, 12.34)
+        req.action_execute()
+        child = req.operation_id.sudo()
+        self.dispatch(child)
+        self.assertEqual(self.calls, [dict(transactionType='refundTransaction', amount='12.34',
+            profile=dict(customerProfileId='56789', paymentProfile=dict(paymentProfileId='12345')),
+            refTransId='777', order=dict(invoiceNumber=child.merchant_ref))])
+        for code, status in [('1', 'refund_pending'), ('2', 'declined'), ('3', 'unknown'), ('4', 'held')]:
+            envelope = dict(messages=dict(resultCode='Ok'), refId='r', transactionResponse=dict(
+                transId='800', responseCode=code, refTransID='777', messages=[{}]))
+            self.assertEqual(normalize(envelope, 'r', 'refund', '777').status, status)
+            self.assertEqual(normalize(envelope, 'r', 'refund', '999').status, 'unknown')
+        envelope['transactionResponse'].update(responseCode='3', errors=[dict(errorCode='11')])
+        self.assertEqual(normalize(envelope, 'r', 'refund', '777').reason, 'duplicate')
+        child.transaction_id._record({'response': {'x_response_code': '1'}})
+        child.transaction_id._post_process_with_lock()
+        self.assertEqual(self.env['account.payment'].sudo().search_count([
+            ('payment_transaction_id', '=', child.transaction_id.id)]), 1)
+
+    def test_request_integrity(self):
+        op = self.settled()
+        vals = dict(original_id=op.id, amount=5, reason='duplicate')
+        for field, value in [('approved_by', self.manager.id), ('state', 'approved'),
+                             ('original_reference', '999'), ('transaction_id', op.transaction_id.id),
+                             ('partner_id', self.partner_b.id), ('currency_id', self.env.ref('base.EUR').id),
+                             ('company_id', self.b.id), ('approval_hash', 'forged')]:
+            with self.assertRaises(AccessError):
+                self.refunds.create(dict(vals, **{field: value}))
+        with self.assertRaises(ValidationError):
+            self.refunds.create(dict(vals, amount=1.001))
+        with self.assertRaises(ValidationError):
+            self.refunds.create(dict(vals, evidence='4111111111111111'))
+        with self.assertRaises(AccessError):
+            self.refunds.with_user(self.other).create(vals)
+        with self.assertRaises(ValidationError):
+            self.refunds.create(dict(vals, mode='full'))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.refunds.create(dict(vals, reason='returned_goods'))
+        req = self.request(op, 5)
+        for field in ('amount', 'credit_note_id', 'evidence'):
+            with self.assertRaises(AccessError):
+                req.with_context(gt_internal=True).write({field: False})
+        with self.assertRaises(AccessError):
+            req.audit_ids.unlink()
+        req.action_cancel()
+        with self.assertRaises(ValidationError):
+            req.action_execute()
+        self.assertFalse(self.calls)
+
+    def test_dispatch_binding(self):
+        op = self.settled()
+        req = self.request(op, 25)
+        req.action_execute()
+        child = req.operation_id.sudo()
+        child._claim()
+        self.provider.gt_enabled = False
+        self.assertFalse(child._prepare_dispatch())
+        self.assertEqual(child.state, 'failed')
+        self.assertEqual(req.state, 'cancelled')
+        self.assertTrue(req.invalidation)
+        self.assertFalse(self.calls)
+
+    def test_missing_or_conflicting_evidence(self):
+        op = self.settled()
+        original = Gateway._post
+        for key, value in [('batch', {}), ('profile', {}), ('currencyCode', 'EUR'), ('transId', '888'),
+                           ('transactionType', 'refundTransaction'), ('settleAmount', 55)]:
+            def mismatch(gateway, method, **kw):
+                data = original(gateway, method, **kw)
+                if method == 'getTransactionDetails':
+                    data['transaction'][key] = value
+                return data
+            with patch.object(Gateway, '_post', mismatch), self.assertRaises(ValidationError):
+                self.request(op, 5)
+        self.assertFalse(self.calls)
+
+    def test_rejection(self):
+        op = self.settled()
+        req = self.refunds.create(dict(original_id=op.id, amount=10, reason='duplicate'))
+        req.action_submit()
+        manager = req.with_user(self.manager)
+        with self.assertRaises(ValidationError):
+            manager.action_reject('')
+        manager.action_reject('insufficient_evidence')
+        with self.assertRaises(ValidationError):
+            manager.action_execute()
+        self.assertEqual(op.reserved_refunds, 0)
+        self.assertFalse(self.calls)
+
+    def test_pagination(self):
+        op = self.settled()
+        original = Gateway._post
+        pages = []
+
+        def paged(gateway, method, **kw):
+            data = original(gateway, method, **kw)
+            if method == 'getTransactionList':
+                page = kw['paging']['offset']
+                pages.append(page)
+                if page == 1:
+                    data['transactions'] = [dict(transId=str(3000+i), transactionStatus='settledSuccessfully')
+                                            for i in range(100)]
+                data['totalNumInResultSet'] = 101
+            return data
+
+        with patch.object(Gateway, '_post', paged):
+            op.with_user(self.operator).action_refresh_balance()
+        self.assertEqual(pages, [1, 2])
+        self.assertEqual(op.available_refund, 50)
+
