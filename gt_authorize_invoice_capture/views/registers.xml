@@ -96,9 +96,17 @@
     <field name="arch" type="xml">
       <form edit="0" create="1" delete="0" duplicate="0">
         <header>
+          <button name="action_reversal" type="object" context="{'reversal_mode':'void'}" string="Void Authorization" groups="gt_authorize_invoice_capture.manager" invisible="processor_status != 'authorized' or capture_link"/>
+          <button name="action_reversal" type="object" context="{'reversal_mode':'void'}" string="Void Unsettled Payment" groups="gt_authorize_invoice_capture.manager" invisible="processor_status != 'captured_unsettled'"/>
+          <button name="action_reversal" type="object" context="{'reversal_mode':'full'}" string="Request Full Refund" groups="gt_authorize_invoice_capture.operator" invisible="not available_refund or confirmed_refunds"/>
+          <button name="action_reversal" type="object" context="{'reversal_mode':'remaining'}" string="Refund Remaining Balance" groups="gt_authorize_invoice_capture.operator" invisible="not available_refund or not confirmed_refunds"/>
+          <button name="action_reversal" type="object" context="{'reversal_mode':'partial'}" string="Request Partial Refund" groups="gt_authorize_invoice_capture.operator" invisible="available_refund &lt;= 0.01"/>
+          <button name="action_refresh_balance" type="object" string="Verify Refund Eligibility" groups="gt_authorize_invoice_capture.operator" invisible="processor_status not in ['captured_unsettled','settled']"/>
+          <button name="action_verify_processor" type="object" string="Verify Refund Status" groups="gt_authorize_invoice_capture.manager" invisible="kind != 'refund' or (state != 'unknown' and processor_status != 'refund_pending')"/>
+          <button name="action_verify_processor" type="object" string="Verify Void Status" groups="gt_authorize_invoice_capture.manager" invisible="kind != 'void' or state != 'unknown'"/>
           <button name="action_capture_authorized" type="object" string="Capture Authorized Payment" groups="gt_authorize_invoice_capture.manager" confirm="Collect the full authorized amount in sandbox?" invisible="kind != 'authorize' or processor_status != 'authorized' or capture_link"/>
-          <button name="action_verify_processor" type="object" string="Verify Processor Status" groups="gt_authorize_invoice_capture.manager" invisible="state not in ['unknown','succeeded'] or capture_link or processor_status in ['settled','voided','expired']"/>
-          <button name="action_retry_accounting" type="object" string="Retry Accounting" groups="gt_authorize_invoice_capture.manager" invisible="accounting_status != 'exception'"/>
+          <button name="action_verify_processor" type="object" string="Verify Processor Status" groups="gt_authorize_invoice_capture.manager" invisible="kind in ['void','refund'] or state not in ['unknown','succeeded'] or capture_link or processor_status in ['settled','voided','expired']"/>
+          <button name="action_retry_accounting" type="object" string="Retry Accounting" groups="gt_authorize_invoice_capture.accountant" invisible="accounting_status != 'exception'"/>
           <field name="capture_link" invisible="1"/>
           <button name="action_cancel" string="Cancel" type="object" groups="gt_authorize_invoice_capture.operator" invisible="not id or state not in ['draft']"/>
           <field name="state" widget="statusbar" readonly="1"/>
@@ -138,6 +146,13 @@
             <field name="authorized_at" readonly="1"/><field name="expires_at" readonly="1"/>
           </group>
           <field name="exception_ids" readonly="1"/>
+        <group string="Reversals" invisible="kind in ['refund','void']" col="4">
+            <field name="settled_at"/><field name="deadline"/><field name="balance_verified"/>
+            <field name="confirmed_refunds"/><field name="reserved_refunds"/><field name="available_refund"/>
+            <field name="refund_count"/><field name="note_count"/>
+            <field name="requests" colspan="4" readonly="1"><list><field name="name"/><field name="credit_note_id"/><field name="amount"/><field name="state"/><field name="operation_id"/></list></field>
+          </group>
+          <field name="void_reason" invisible="kind != 'void'"/>
         </sheet>
       </form>
     </field>
@@ -193,34 +208,23 @@
     <field name="name">gt.authorize.refund.request.form</field>
     <field name="model">gt.authorize.refund.request</field>
     <field name="arch" type="xml">
-      <form edit="0" create="1" delete="0" duplicate="0">
+      <form edit="0" create="0" delete="0" duplicate="0">
         <header>
-          <button name="action_submit" string="Submit" type="object" groups="gt_authorize_invoice_capture.accountant" invisible="not id or state not in ['draft']"/>
+          <button name="action_submit" string="Submit" type="object" groups="gt_authorize_invoice_capture.accountant,gt_authorize_invoice_capture.operator" invisible="not id or state not in ['draft']"/>
           <button name="action_approve" string="Approve" type="object" groups="gt_authorize_invoice_capture.manager" invisible="not id or state not in ['submitted']"/>
           <button name="action_reject" string="Reject" type="object" groups="gt_authorize_invoice_capture.manager" invisible="not id or state not in ['submitted']"/>
-          <button name="action_cancel" string="Cancel" type="object" groups="gt_authorize_invoice_capture.accountant" invisible="not id or state not in ['draft','submitted','approved']"/>
+          <button name="action_cancel" string="Cancel" type="object" groups="gt_authorize_invoice_capture.accountant,gt_authorize_invoice_capture.operator" invisible="not id or state not in ['draft','submitted','approved']"/>
+          <button name="action_execute" type="object" string="Queue Approved Refund" groups="gt_authorize_invoice_capture.manager" invisible="state != 'approved'" confirm="Queue sandbox refund to the original card?"/>
           <field name="state" widget="statusbar" readonly="1"/>
         </header>
         <sheet>
-          <group col="4">
-          <field name="original_id" readonly="id != False"/>
-          <field name="amount" readonly="id != False"/>
-          <field name="reason" readonly="id != False"/>
-          <field name="credit_note_id" readonly="id != False"/>
-          <field name="name" readonly="1"/>
-          <field name="invoice_id" readonly="1"/>
-          <field name="partner_id" readonly="1"/>
-          <field name="currency_id" readonly="1" invisible="1"/>
-          <field name="company_id" readonly="1"/>
-          <field name="transaction_id" readonly="1"/>
-          <field name="requested_by" readonly="1"/>
-          <field name="requested_at" readonly="1"/>
-          <field name="approved_by" readonly="1"/>
-          <field name="approved_at" readonly="1"/>
-          <field name="policy" readonly="1"/>
-          <field name="threshold" readonly="1"/>
-          <field name="operation_id" readonly="1"/>
-          </group>
+                    <group string="Original Payment" col="4"><field name="name"/><field name="original_id"/><field name="invoice_id"/><field name="partner_id"/><field name="company_id"/><field name="transaction_id"/><field name="original_reference"/><field name="environment"/><field name="currency_id"/></group>
+          <group string="Refund Details" col="4"><field name="mode"/><field name="amount"/><field name="reason"/><field name="evidence"/><field name="requested_by"/><field name="requested_at"/></group>
+          <group string="Financial Availability" col="4"><field name="settled_amount"/><field name="previous"/><field name="available"/><field name="verified_at"/></group>
+          <group string="Approval" col="4"><field name="approval_required"/><field name="policy"/><field name="threshold"/><field name="approved_by"/><field name="approved_at"/><field name="rejection"/><field name="invalidation"/><field name="approval_hash"/></group>
+          <group string="Credit Note and Accounting" col="4"><field name="treatment"/><field name="credit_note_id"/><field name="allocation"/><field name="accounting_status"/></group>
+          <group string="Processor Result" col="4"><field name="operation_id"/><field name="processor_status"/></group>
+          <group string="Audit History" groups="gt_authorize_invoice_capture.manager,gt_authorize_invoice_capture.auditor"><field name="audit_ids"/></group>
         </sheet>
       </form>
     </field>
@@ -236,7 +240,18 @@
         <field name="partner_id"/>
         <field name="company_id"/>
         <field name="state"/>
-      </search>
+        <separator/><filter string="Draft Requests" name="draft" domain="[('state', '=', 'draft')]"/>
+          <separator/><filter string="Awaiting Approval" name="submitted" domain="[('state', '=', 'submitted')]"/>
+          <separator/><filter string="Approved" name="approved" domain="[('state', '=', 'approved')]"/>
+          <separator/><filter string="Processing" name="processing" domain="[('state', '=', 'processing')]"/>
+          <separator/><filter string="Pending Settlement" name="refund_pending" domain="[('processor_status', '=', 'refund_pending')]"/>
+          <separator/><filter string="Completed" name="completed" domain="[('state', '=', 'completed')]"/>
+          <separator/><filter string="Rejected" name="rejected" domain="[('state', '=', 'rejected')]"/>
+          <separator/><filter string="Unknown Outcome" name="unknown" domain="[('processor_status', '=', 'unknown')]"/>
+          <separator/><filter string="Accounting Exception" name="exception" domain="[('accounting_status', '=', 'exception')]"/>
+          <separator/><filter string="Sandbox" name="sandbox" domain="[('environment', '=', 'sandbox')]"/>
+          <separator/><filter string="Production" name="production" domain="[('environment', '=', 'production')]"/>
+        </search>
     </field>
   </record>
   <record id="refund_request_action" model="ir.actions.act_window">

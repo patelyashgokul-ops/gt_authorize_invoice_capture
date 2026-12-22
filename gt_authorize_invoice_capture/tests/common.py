@@ -2,10 +2,11 @@ from ..models.guards import internal
 import socket
 from unittest.mock import Mock, patch
 
-from odoo import Command
+from datetime import timedelta
+from odoo import Command, fields
 from odoo.tests.common import new_test_user
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
-from ..services.gateway import Gateway
+from ..services.gateway import Gateway, Result
 
 
 class CaptureCase(AccountTestInvoicingCommon):
@@ -75,14 +76,58 @@ class CaptureCase(AccountTestInvoicingCommon):
                                            consent_id=(consent or self.active).id,
                                            kind='authorize_capture', amount=value))
 
-    def settled(self):
-        # Test-only synthetic settlement, never call native processing.
-        op = self.charge()
-        tx = internal(self.env['payment.transaction']).create(dict(
-            provider_id=self.provider.id, payment_method_id=self.token.payment_method_id.id,
-            token_id=self.token.id, partner_id=self.partner_a.id, currency_id=self.usd.id,
-            amount=50, reference='synthetic-sale', provider_reference='fixture-sale',
-            invoice_ids=[Command.set(self.invoice.ids)], operation='offline', state='done'))
-        op._change('validated', state='succeeded', processor_status='settled',
-                   processor_reference='fixture-sale', transaction_id=tx.id)
+    def settled(self, kind='authorize_capture'):
+        self.provider.journal_id = self.company_data['default_journal_bank']
+        self.line = self.provider.journal_id.inbound_payment_method_line_ids.filtered(
+            lambda l: l.payment_provider_id == self.provider)
+        self.line.payment_account_id = self.inbound_payment_method_line.payment_account_id
+        wizard = self.env['gt.authorize.invoice.payment.wizard'].with_user(self.operator).create(dict(
+            invoice_id=self.invoice.id, consent_id=self.active.id, amount=50, kind=kind, confirmed=True))
+        op = self.operations.browse(wizard.action_submit()['res_id']).sudo()
+        self.assertTrue(op._claim())
+        op._apply_result(Result('authorized' if kind == 'authorize' else 'captured_unsettled', '777'))
+        op._account()
+        self.status = 'authorizedPendingCapture' if kind == 'authorize' else 'settledSuccessfully'
+        self.stamp = fields.Datetime.now() - timedelta(days=1)
+        self.credits = {}
+        self.calls = []
+        self.lost = False
+
+        def reply(gateway, method, **kw):
+            data = dict(messages=dict(resultCode='Ok'), refId=gateway.ref)
+            if method == 'getTransactionDetails':
+                key = kw['transId']
+                data['transaction'] = self.credits.get(key) or dict(transId='777', transactionStatus=self.status,
+                    transactionType='authOnlyTransaction' if kind == 'authorize' else 'authCaptureTransaction',
+                    responseCode=1, authAmount=50, settleAmount=50, order=dict(invoiceNumber=op.merchant_ref),
+                    profile=dict(customerProfileId='56789', customerPaymentProfileId='12345'),
+                    batch=dict(settlementState='settledSuccessfully', settlementTimeUTC=self.stamp.isoformat()+'Z'))
+            elif method == 'getSettledBatchList':
+                data['batchList'] = [dict(batchId='1')]
+            elif method in ('getTransactionList', 'getUnsettledTransactionList'):
+                rows = [dict(transId='777', transactionStatus=self.status)] if 'Unsettled' not in method else []
+                rows.extend(v for v in self.credits.values() if ('Unsettled' in method)
+                            == (v['transactionStatus'] == 'refundPendingSettlement'))
+                data.update(transactions=rows, totalNumInResultSet=len(rows))
+            elif method == 'createTransaction':
+                request = kw['transactionRequest']
+                self.calls.append(request)
+                key = '777'
+                if request['transactionType'] == 'refundTransaction':
+                    key = str(800 + len(self.credits))
+                    self.credits[key] = dict(transId=key, refTransId='777', responseCode=1,
+                        transactionType='refundTransaction', transactionStatus='refundPendingSettlement',
+                        settleAmount=request['amount'], order=request['order'])
+                else:
+                    self.status = 'voided'
+                if self.lost:
+                    raise TimeoutError()
+                data.update(transactionResponse=dict(transId=key, responseCode='1', refTransID='777', messages=[{}]))
+            else:
+                raise AssertionError(method)
+            return data
+        mock = patch.object(Gateway, '_post', reply)
+        mock.start()
+        self.addCleanup(mock.stop)
         return op
+

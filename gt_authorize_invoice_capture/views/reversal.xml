@@ -1,0 +1,38 @@
+<odoo>
+  <record id="reversal_form" model="ir.ui.view">
+    <field name="name">gt.authorize.refund.wizard.form</field>
+    <field name="model">gt.authorize.refund.wizard</field>
+    <field name="arch" type="xml">
+      <form string="Confirm Sandbox Reversal">
+        <group col="4">
+          <field name="original_id" readonly="1" force_save="1"/>
+          <field name="request_id" invisible="1" force_save="1"/>
+          <field name="mode" readonly="1" force_save="1"/>
+          <field name="invoice_id"/><field name="partner_id"/>
+          <field name="currency_id"/><field name="original_amount"/>
+          <field name="processor_reference"/><field name="processor_status"/>
+          <field name="masked_card"/><field name="submitted_at"/>
+          <field name="scope"/><field name="environment"/>
+        </group>
+        <group col="4" invisible="mode in ['void','reject']">
+          <field name="settled_at"/><field name="deadline"/>
+          <field name="confirmed_refunds"/><field name="reserved_refunds"/>
+          <field name="available_refund"/><field name="policy"/><field name="threshold"/>
+          <field name="credit_note_id" domain="[('move_type','=','out_refund'),('state','=','posted'),('reversed_entry_id','=',invoice_id)]" options="{'no_create':True}"/>
+          <field name="evidence" placeholder="Document code only"/>
+          <div colspan="4">Returns go to the original card after approval and execution. Commercial returns require a posted credit note. Only duplicate payment corrections can omit it.</div>
+        </group>
+        <group>
+          <field name="amount" invisible="mode == 'reject'" readonly="mode != 'partial'" force_save="1"/>
+          <field name="reason" invisible="mode == 'reject'" required="mode != 'reject'"/>
+          <field name="rejection" invisible="mode != 'reject'" required="mode == 'reject'"/>
+          <field name="confirmed" string="I confirm the action and payment details"/>
+        </group>
+        <footer>
+          <button name="action_confirm" string="Confirm" type="object" class="btn-primary"/>
+          <button special="cancel" string="Cancel"/>
+        </footer>
+      </form>
+    </field>
+  </record>
+</odoo>

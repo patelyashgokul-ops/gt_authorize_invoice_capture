@@ -96,7 +96,7 @@ class TestFoundation(CaptureCase):
 
     def test_refund(self):
         op = self.settled()
-        vals = dict(original_id=op.id, amount=25, reason='billing_error')
+        vals = dict(original_id=op.id, amount=25, reason='duplicate')
         for value in (0, -1, 51):
             with self.assertRaises(ValidationError):
                 self.refunds.create(dict(vals, amount=value))
@@ -106,7 +106,7 @@ class TestFoundation(CaptureCase):
             req.with_user(self.accountant).action_approve()
         with self.assertRaises(ValidationError):
             req.action_approve()
-        req.action_reject()
+        req.action_reject('policy')
         req = self.refunds.create(vals)
         req.action_submit()
         req.with_user(self.manager).action_approve()
@@ -194,7 +194,7 @@ class TestFoundation(CaptureCase):
     def test_threshold(self):
         self.provider.write({'gt_policy': 'threshold', 'gt_threshold': 30})
         op = self.settled()
-        vals = dict(original_id=op.id, amount=25, reason='returned_goods')
+        vals = dict(original_id=op.id, amount=25, reason='duplicate')
         req = self.refunds.create(vals)
         req.action_submit()
         self.assertEqual(req.state, 'approved')
