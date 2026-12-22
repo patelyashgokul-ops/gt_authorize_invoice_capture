@@ -169,3 +169,37 @@ class TestFoundation(CaptureCase):
         self.charge()
         self.network.assert_not_called()
         self.assertFalse(self.gateway.mock_calls)
+
+    def test_provider_and_token(self):
+        with self.assertRaises(AccessError):
+            self.provider.with_user(self.operator).write({'gt_production': True})
+        self.token.sudo().active = False
+        with self.assertRaises(ValidationError):
+            self.charge()
+        self.provider.write({'is_live': True})
+        self.assertFalse(self.provider.gt_enabled)
+        self.assertFalse(self.provider.gt_production)
+        with self.assertRaises(ValidationError):
+            self.provider.write({'gt_enabled': True})
+
+    def test_native_pending(self):
+        self.env['payment.transaction'].sudo().create(dict(
+            provider_id=self.provider.id, payment_method_id=self.token.payment_method_id.id,
+            token_id=self.token.id, partner_id=self.partner_a.id, currency_id=self.usd.id,
+            amount=10, reference='pending-native', invoice_ids=[(6, 0, self.invoice.ids)],
+            operation='online_token', state='pending'))
+        with self.assertRaises(ValidationError):
+            self.charge()
+
+    def test_threshold(self):
+        self.provider.write({'gt_policy': 'threshold', 'gt_threshold': 30})
+        op = self.settled()
+        vals = dict(original_id=op.id, amount=25, reason='returned_goods')
+        req = self.refunds.create(vals)
+        req.action_submit()
+        self.assertEqual(req.state, 'approved')
+        self.assertFalse(req.approved_by)
+        req.action_cancel()
+        req = self.refunds.create(dict(vals, amount=30))
+        req.action_submit()
+        self.assertEqual(req.state, 'submitted')

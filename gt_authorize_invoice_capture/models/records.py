@@ -24,12 +24,13 @@ class Protected(models.AbstractModel):
     _name = 'gt.authorize.protected'
     _description = 'Controlled payment record'
     _inputs = frozenset()
+
     def _add_missing_default_values(self, values):
         # Keep per-user ir.default values out of protected workflow fields.
-        return {key: field.default(self) for key, field in self._fields.items()
-                if field.default and key not in values and key in ('state', 'processor_status', 'accounting_status', 'event_at',
-                                                'requested_at', 'consent_type', 'authorization_scope',
-                                                'consent_date', 'effective_date')} | values
+        allowed = ('state', 'processor_status', 'accounting_status', 'event_at', 'requested_at',
+                   'consent_type', 'authorization_scope', 'consent_date', 'effective_date')
+        return {key: self._fields[key].default(self) for key in allowed
+                if key in self._fields and key not in values and self._fields[key].default} | values
 
     name = fields.Char(required=True, readonly=True, copy=False)
     company_id = link('res.company', readonly=True)

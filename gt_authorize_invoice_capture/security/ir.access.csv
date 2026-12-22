@@ -1,15 +1,15 @@
 id,name,model_id,group_id/id,operation,domain
 consent_reader,Read Customer Consents,gt.authorize.consent,reader,r,
 consent_create,Create Customer Consents,gt.authorize.consent,operator,c,
-consent_company,Isolate Customer Consents,gt.authorize.consent,,crud,"[('company_id', 'in', company_ids)]"
+consent_company,Isolate Customer Consents,gt.authorize.consent,,crud,"[('company_id', 'in', company_ids), ('partner_id', 'access', 'read')]"
 operation_reader,Read Payment Operations,gt.authorize.operation,reader,r,
 operation_create,Create Payment Operations,gt.authorize.operation,operator,c,
-operation_company,Isolate Payment Operations,gt.authorize.operation,,crud,"[('company_id', 'in', company_ids)]"
+operation_company,Isolate Payment Operations,gt.authorize.operation,,crud,"[('company_id', 'in', company_ids), ('invoice_id', 'access', 'read')]"
 refund_request_reader,Read Refund Requests,gt.authorize.refund.request,reader,r,
 refund_request_create,Create Refund Requests,gt.authorize.refund.request,accountant,c,
-refund_request_company,Isolate Refund Requests,gt.authorize.refund.request,,crud,"[('company_id', 'in', company_ids)]"
+refund_request_company,Isolate Refund Requests,gt.authorize.refund.request,,crud,"[('company_id', 'in', company_ids), ('invoice_id', 'access', 'read')]"
 exception_reader,Read Exceptions,gt.authorize.exception,reader,r,
-exception_company,Isolate Exceptions,gt.authorize.exception,,crud,"[('company_id', 'in', company_ids)]"
+exception_company,Isolate Exceptions,gt.authorize.exception,,crud,"[('company_id', 'in', company_ids), ('invoice_id', 'access', 'read')]"
 audit_event_auditor,Read Audit History,gt.authorize.audit.event,auditor,r,
 audit_event_manager,Read Audit History,gt.authorize.audit.event,manager,r,
 audit_event_company,Isolate Audit History,gt.authorize.audit.event,,crud,"[('company_id', 'in', company_ids)]"
