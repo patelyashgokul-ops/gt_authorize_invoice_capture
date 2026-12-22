@@ -36,6 +36,8 @@ class Original(models.Model):
     reserved_refunds = fields.Monetary(compute='_balances')
     available_refund = fields.Monetary(compute='_balances')
     requests = fields.One2many(REQUEST, 'original_id')
+    can_request = fields.Boolean(compute='_balances')
+    void_pending = fields.Boolean(compute='_balances')
     refund_count = fields.Integer(compute='_balances')
     note_count = fields.Integer(compute='_balances')
     void_reason = fields.Selection(choices('duplicate cancellation billing_error'))
@@ -46,12 +48,17 @@ class Original(models.Model):
         'Void already requested.')
 
     @api.depends('requests.state', 'requests.operation_id.processor_status', 'confirmed_refunds',
-                 'balance_verified', 'amount')
+                 'balance_verified', 'amount', 'deadline', 'child_ids.state', 'processor_status')
     def _balances(self):
         for op in self:
             orders = op.requests
             op.refund_count = len(orders)
             op.note_count = len(orders.credit_note_id)
+            op.void_pending = bool(op._active_void())
+            op.can_request = bool(op.processor_status == 'settled' and op.balance_verified
+                                  and op.deadline and op.deadline > now() and not orders.filtered(
+                                      lambda r: r.state in ('draft', 'submitted', 'approved',
+                                                            'processing', 'exception')))
             pending = orders.filtered(lambda r: r.state in ('approved', 'processing', 'exception')
                                       and r.operation_id.processor_status not in ACCEPTED)
             op.reserved_refunds = sum(pending.mapped('amount'))
@@ -588,6 +595,18 @@ class Wizard(models.TransientModel):
     available_refund = fields.Monetary(related='original_id.available_refund')
     policy = fields.Selection(related='original_id.provider_id.gt_policy')
     threshold = fields.Float(related='original_id.provider_id.gt_threshold')
+
+    needs_approval = fields.Boolean(compute='_approval_preview', string='Independent approval required')
+
+    @api.depends('amount', 'policy', 'threshold', 'confirmed_refunds', 'reserved_refunds')
+    @api.depends_context('uid')
+    def _approval_preview(self):
+        for wizard in self:
+            exposure = wizard.amount + wizard.confirmed_refunds + wizard.reserved_refunds
+            wizard.needs_approval = (wizard.policy == 'always'
+                or wizard.policy == 'threshold' and wizard.currency_id.compare_amounts(
+                    exposure, wizard.threshold) >= 0
+                or wizard.policy == 'manager' and not wizard.env.user.has_group(PREFIX + 'manager'))
 
     def action_confirm(self):
         self.ensure_one()

@@ -17,7 +17,7 @@
         <group col="4" invisible="mode in ['void','reject']">
           <field name="settled_at"/><field name="deadline"/>
           <field name="confirmed_refunds"/><field name="reserved_refunds"/>
-          <field name="available_refund"/><field name="policy"/><field name="threshold"/>
+          <field name="available_refund"/><field name="policy"/><field name="threshold"/><field name="needs_approval"/>
           <field name="credit_note_id" domain="[('move_type','=','out_refund'),('state','=','posted'),('reversed_entry_id','=',invoice_id)]" options="{'no_create':True}"/>
           <field name="evidence" placeholder="Document code only"/>
           <div colspan="4">Returns go to the original card after approval and execution. Commercial returns require a posted credit note. Only duplicate payment corrections can omit it.</div>

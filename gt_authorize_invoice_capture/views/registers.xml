@@ -96,18 +96,21 @@
     <field name="arch" type="xml">
       <form edit="0" create="1" delete="0" duplicate="0">
         <header>
-          <button name="action_reversal" type="object" context="{'reversal_mode':'void'}" string="Void Authorization" groups="gt_authorize_invoice_capture.manager" invisible="processor_status != 'authorized' or capture_link"/>
-          <button name="action_reversal" type="object" context="{'reversal_mode':'void'}" string="Void Unsettled Payment" groups="gt_authorize_invoice_capture.manager" invisible="processor_status != 'captured_unsettled'"/>
-          <button name="action_reversal" type="object" context="{'reversal_mode':'full'}" string="Request Full Refund" groups="gt_authorize_invoice_capture.operator" invisible="not available_refund or confirmed_refunds"/>
-          <button name="action_reversal" type="object" context="{'reversal_mode':'remaining'}" string="Refund Remaining Balance" groups="gt_authorize_invoice_capture.operator" invisible="not available_refund or not confirmed_refunds"/>
-          <button name="action_reversal" type="object" context="{'reversal_mode':'partial'}" string="Request Partial Refund" groups="gt_authorize_invoice_capture.operator" invisible="available_refund &lt;= 0.01"/>
+          <button name="action_reversal" type="object" context="{'reversal_mode':'void'}" string="Void Authorization" groups="gt_authorize_invoice_capture.manager" invisible="processor_status != 'authorized' or capture_link or void_pending"/>
+          <button name="action_reversal" type="object" context="{'reversal_mode':'void'}" string="Void Unsettled Payment" groups="gt_authorize_invoice_capture.manager" invisible="void_pending or accounting_status != 'completed' or processor_status != 'captured_unsettled'"/>
+          <button name="action_reversal" type="object" context="{'reversal_mode':'full'}" string="Request Full Refund" groups="gt_authorize_invoice_capture.operator" invisible="not can_request or not available_refund or confirmed_refunds"/>
+          <button name="action_reversal" type="object" context="{'reversal_mode':'remaining'}" string="Refund Remaining Balance" groups="gt_authorize_invoice_capture.operator" invisible="not can_request or not available_refund or not confirmed_refunds"/>
+          <button name="action_reversal" type="object" context="{'reversal_mode':'partial'}" string="Request Partial Refund" groups="gt_authorize_invoice_capture.operator" invisible="not can_request or available_refund &lt;= 0.01"/>
           <button name="action_refresh_balance" type="object" string="Verify Refund Eligibility" groups="gt_authorize_invoice_capture.operator" invisible="processor_status not in ['captured_unsettled','settled']"/>
           <button name="action_verify_processor" type="object" string="Verify Refund Status" groups="gt_authorize_invoice_capture.manager" invisible="kind != 'refund' or (state != 'unknown' and processor_status != 'refund_pending')"/>
           <button name="action_verify_processor" type="object" string="Verify Void Status" groups="gt_authorize_invoice_capture.manager" invisible="kind != 'void' or state != 'unknown'"/>
-          <button name="action_capture_authorized" type="object" string="Capture Authorized Payment" groups="gt_authorize_invoice_capture.manager" confirm="Collect the full authorized amount in sandbox?" invisible="kind != 'authorize' or processor_status != 'authorized' or capture_link"/>
+          <button name="action_capture_authorized" type="object" string="Capture Authorized Payment" groups="gt_authorize_invoice_capture.manager" confirm="Collect the full authorized amount in sandbox?" invisible="kind != 'authorize' or processor_status != 'authorized' or capture_link or void_pending"/>
           <button name="action_verify_processor" type="object" string="Verify Processor Status" groups="gt_authorize_invoice_capture.manager" invisible="kind in ['void','refund'] or state not in ['unknown','succeeded'] or capture_link or processor_status in ['settled','voided','expired']"/>
-          <button name="action_retry_accounting" type="object" string="Retry Accounting" groups="gt_authorize_invoice_capture.accountant" invisible="accounting_status != 'exception'"/>
+          <button name="action_retry_accounting" type="object" string="Retry Accounting" groups="gt_authorize_invoice_capture.accountant" invisible="kind not in ['refund','void'] or accounting_status != 'exception'"/>
+          <button name="action_retry_accounting" type="object" string="Retry Collection Accounting" groups="gt_authorize_invoice_capture.manager" invisible="kind in ['refund','void'] or accounting_status != 'exception'"/>
           <field name="capture_link" invisible="1"/>
+          <field name="void_pending" invisible="1"/>
+          <field name="can_request" invisible="1"/>
           <button name="action_cancel" string="Cancel" type="object" groups="gt_authorize_invoice_capture.operator" invisible="not id or state not in ['draft']"/>
           <field name="state" widget="statusbar" readonly="1"/>
         </header>
@@ -156,6 +159,8 @@
             <field name="requests" colspan="4" readonly="1"><list><field name="name"/><field name="credit_note_id"/><field name="amount"/><field name="state"/><field name="operation_id"/></list></field>
           </group>
           <field name="void_reason" invisible="kind != 'void'"/>
+          <field name="request_id" invisible="kind != 'refund'" readonly="1"/>
+          <field name="child_ids" readonly="1" invisible="not child_ids"/>
         </sheet>
       </form>
     </field>
