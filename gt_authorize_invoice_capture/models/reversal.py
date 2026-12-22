@@ -442,7 +442,9 @@ class RefundRequest(models.Model):
         amount(self.currency_id, self.amount, note.amount_residual - held)
 
     def _prepare(self, vals):
-        op = self.env[OP].browse(vals.get('original_id'))
+        require(type(vals.get('original_id')) is int and vals['original_id'] > 0,
+                'Choose the original captured payment.')
+        op = self.env[OP].browse(vals['original_id'])
         maker(op)
         self.flush_model(['state'])
         access(op.invoice_id)

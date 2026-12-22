@@ -42,6 +42,8 @@ class TestReversal(CaptureCase):
         op = self.settled('authorize')
         with self.assertRaises(ValidationError):
             self.void(op, 20)
+        with self.assertRaises(ValidationError):
+            self.request(op, 5)
         child = self.void(op)
         with self.assertRaises(ValidationError):
             op.with_user(self.manager).action_capture_authorized()
@@ -215,6 +217,8 @@ class TestReversal(CaptureCase):
         self.assertEqual(req.state, 'approved')
         self.assertFalse(req.approved_by)
         self.assertFalse(wizard.exists())
+        with self.assertRaises(ValidationError):
+            wizard.action_confirm()
         with self.assertRaises(AccessError):
             req.with_context(gt_internal=True).write(dict(approved_by=self.manager.id))
         with self.assertRaises(AccessError):
@@ -309,6 +313,8 @@ class TestReversal(CaptureCase):
     def test_request_integrity(self):
         op = self.settled()
         vals = dict(original_id=op.id, amount=5, reason='duplicate')
+        with self.assertRaises(ValidationError):
+            self.refunds.create(dict(amount=5, reason='duplicate'))
         for field, value in [('approved_by', self.manager.id), ('state', 'approved'),
                              ('original_reference', '999'), ('transaction_id', op.transaction_id.id),
                              ('partner_id', self.partner_b.id), ('currency_id', self.env.ref('base.EUR').id),
