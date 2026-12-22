@@ -125,3 +125,124 @@ class TestExecution(CaptureCase):
             op.transaction_id._capture()
         with self.assertRaises(ValidationError):
             self.provider.write({'is_live':True})
+
+    def test_reporting(self):
+        op = self.queue()
+        op._claim()
+        op._apply_result(Result())
+        mgr = op.with_user(self.manager)
+        def report(method, **kwargs):
+            if method == 'getTransactionDetails':
+                return self.details(op, 'capturedPendingSettlement')
+            if method == 'getSettledBatchList':
+                return dict(messages=dict(resultCode='Ok'), batchList=[dict(batchId='1')])
+            return dict(messages=dict(resultCode='Ok'), totalNumInResultSet=len(rows), transactions=rows)
+        rows = []
+        with patch.object(Gateway, '_post', side_effect=report):
+            mgr.action_verify_processor()
+            self.assertEqual(op.state, 'unknown')
+            rows.extend(dict(invoiceNumber=op.merchant_ref, transId=n) for n in ('777','778'))
+            mgr.action_verify_processor()
+            self.assertFalse(op.processor_reference)
+            rows.pop()
+            mgr.action_verify_processor()
+            self.assertEqual(op.processor_reference, '777')
+            self.assertEqual(op.accounting_status, 'pending')
+            op._account()
+            self.assertEqual(self.invoice.amount_residual, 60)
+            self.assertTrue(op.audit_ids.filtered(lambda a: a.event == 'verified'))
+
+    def test_recovery(self):
+        op = self.queue()
+        op._claim()
+        op._apply_result(Result('captured_unsettled', '777', 'approved'))
+        account = self.line.payment_account_id
+        self.line.payment_account_id = False
+        op._account()
+        self.assertEqual(op.accounting_status, 'exception')
+        self.assertEqual(op.transaction_id.state, 'done')
+        self.assertTrue(op._reserved())
+        self.assertTrue(op.exception_ids)
+        self.line.payment_account_id = account
+        with patch.object(Gateway, '_post') as send:
+            op.with_user(self.manager).action_retry_accounting()
+            send.assert_not_called()
+        self.assertEqual(op.accounting_status, 'completed')
+
+    def test_capture_preflight(self):
+        op = self.queue('authorize')
+        self.process(op)
+        mgr = op.with_user(self.manager)
+        for status in ('voided','expired','capturedPendingSettlement'):
+            with self.subTest(status=status):
+                with self.env.cr.savepoint() as sp:
+                    child = self.operations.sudo().browse(mgr.action_capture_authorized()['res_id'])
+                    self.assertEqual(self.process(child, report=status), 1)
+                    self.assertNotEqual(child.processor_status, 'authorized')
+                    sp.rollback()
+        self.active.action_revoke()
+        mgr.action_capture_authorized()
+        self.assertTrue(op.exception_ids)
+        self.assertFalse(op.child_ids)
+
+    def test_reduced_balance(self):
+        op = self.queue('authorize')
+        self.process(op)
+        self._register_payment(self.invoice, amount=70)
+        op.with_user(self.manager).action_capture_authorized()
+        self.assertTrue(op.exception_ids)
+        self.assertFalse(op.child_ids)
+
+    def test_native_guards(self):
+        op = self.queue()
+        values = dict(provider_id=self.provider.id, payment_method_id=self.token.payment_method_id.id,
+                      token_id=self.token.id, partner_id=self.partner_a.id, currency_id=self.usd.id,
+                      amount=10, reference='native', invoice_ids=[Command.set(self.invoice.ids)])
+        for flow in ('online_token','offline','online_direct'):
+            with self.assertRaises(ValidationError):
+                self.env['payment.transaction'].sudo().create(dict(values, operation=flow))
+        tx = self.env['payment.transaction'].sudo().create(dict(values, operation='offline',
+            invoice_ids=[Command.set(self.partial.ids)]))
+        self.assertTrue(tx)
+        with self.assertRaises(ValidationError):
+            op.transaction_id._charge_with_token()
+        op.transaction_id._record({'response': {'x_response_code':'1'}})
+        self.assertEqual(op.transaction_id.state, 'draft')
+
+    def test_rounding_and_revocation(self):
+        with self.assertRaises(ValidationError):
+            self.charge(10.001)
+        op = self.queue()
+        self.active.action_revoke()
+        self.assertEqual(self.process(op), 0)
+        self.assertEqual(op.state, 'failed')
+        self.assertFalse(op._reserved())
+
+    def test_held(self):
+        op = self.queue()
+        self.process(op, code='4')
+        self.assertEqual(op.processor_status, 'held')
+        self.assertTrue(op._reserved())
+        self.assertFalse(op.payment_id)
+        self.assertEqual(op.processor_reference, '777')
+
+    def test_decline(self):
+        op = self.queue()
+        self.process(op, code='2')
+        self.assertEqual(op.state, 'declined')
+        self.assertFalse(op._reserved())
+
+    def test_normalization(self):
+        def classify(code='1', number='777', api='Ok', ref='x', **kw):
+            return normalize(dict(messages=dict(resultCode=api), refId=ref,
+                transactionResponse=dict(responseCode=code, transId=number, messages=[{}], **kw)),
+                'x', 'authorize_capture', '')
+        self.assertEqual(classify().status, 'captured_unsettled')
+        self.assertEqual(classify('2').status, 'declined')
+        self.assertEqual(classify('3').reason, 'transaction_error')
+        self.assertEqual(classify('3', errors=[dict(errorCode='11')]).reason, 'duplicate')
+        self.assertEqual(classify('4').status, 'held')
+        self.assertEqual(classify(api='Error').reason, 'api_error')
+        self.assertEqual(classify(number='0').status, 'unknown')
+        self.assertEqual(classify(ref='other').status, 'unknown')
+        self.assertEqual(classify(errors=[{}]).status, 'unknown')
