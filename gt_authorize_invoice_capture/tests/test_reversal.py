@@ -59,6 +59,7 @@ class TestReversal(CaptureCase):
         child = self.void(op)
         self.dispatch(child)
         self.assertEqual(child.accounting_status, 'completed')
+        self.assertEqual(op.transaction_id.state, 'cancel')
         self.assertEqual(self.invoice.amount_residual, 100)
         self.assertEqual(op.payment_id.move_id.state, 'cancel')
 
@@ -113,13 +114,16 @@ class TestReversal(CaptureCase):
         note = self.invoice._reverse_moves()
         if note.state == 'draft':
             note.action_post()
+        open_note = note.amount_residual
+        open_invoice = self.invoice.amount_residual
+        self.assertGreaterEqual(open_note, 50)
         req = self.request(op, 50, note)
         req.action_execute()
         child = req.operation_id.sudo()
         self.dispatch(child)
         self.assertEqual(child.accounting_status, 'completed')
-        self.assertEqual(note.amount_residual, 50)
-        self.assertEqual(self.invoice.amount_residual, 50)
+        self.assertEqual(note.amount_residual, open_note - 50)
+        self.assertEqual(self.invoice.amount_residual, open_invoice)
         self.assertEqual(child.transaction_id.invoice_ids, note)
 
     def test_refund_timeout(self):

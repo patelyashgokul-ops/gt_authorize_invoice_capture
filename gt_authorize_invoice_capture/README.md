@@ -62,8 +62,9 @@ and missing settlement dates block execution.
 By default a different manager must approve. The provider can instead use
 a cumulative USD threshold or exempt manager requests. Approval reserves
 the amount. A manager must separately select **Queue Approved Refund**.
-Cancel and replace an incorrect request before execution. Keep one open
-request per original payment and verify settlement before the next request.
+Cancel and replace an incorrect request before execution. Only one request
+can await approval or dispatch at a time. Accepted refunds reduce the balance
+even while settlement is pending.
 
 **Verify Refund Status** and **Verify Void Status** only read gateway data.
 Acceptance may precede settlement. Never retry an unknown operation or

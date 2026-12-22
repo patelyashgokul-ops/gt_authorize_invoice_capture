@@ -182,6 +182,7 @@ class Original(models.Model):
                     domain=[('id', 'in', records.ids)], context={'create': False})
 
     def _queue_reversal(self, reason, request=None):
+        self.flush_model(['state'])
         original = clean(self).sudo()
         tx = original.transaction_id
         kind = 'refund' if request else 'void'
@@ -287,8 +288,10 @@ class Original(models.Model):
                 require(tx.state == 'done', 'Refund transaction conflict.')
                 vals.update(accounting_status='pending')
             self._change('confirmed', state='succeeded', processor_status=status, **vals)
-            req._change('confirmed', state='completed' if status == 'refunded'
-                        and self.accounting_status == 'completed' else 'processing')
+            req._change('confirmed', state=(
+                ('completed' if status == 'refunded' else 'pending_settlement')
+                if self.accounting_status == 'completed' else
+                'exception' if self.accounting_status == 'exception' else 'processing'))
         elif not req and status == 'voided':
             if parent.kind == 'authorize':
                 tx._set_canceled()
@@ -367,7 +370,7 @@ class Original(models.Model):
                             and (not note or self.currency_id.is_zero(before - self.amount - note.amount_residual)),
                             'Check outbound reconciliation.')
                     req._change('accounting', state='completed' if self.processor_status == 'refunded'
-                                else 'processing')
+                                else 'pending_settlement')
                 else:
                     pay = self.original_id.payment_id
                     before = self.invoice_id.amount_residual
@@ -434,6 +437,7 @@ class RefundRequest(models.Model):
     def _prepare(self, vals):
         op = self.env[OP].browse(vals.get('original_id'))
         maker(op)
+        self.flush_model(['state'])
         access(op.invoice_id)
         require(not op.sudo().requests.filtered(lambda r: r.state in (
             'draft', 'submitted', 'approved', 'processing', 'exception')),
@@ -611,5 +615,6 @@ class Wizard(models.TransientModel):
             result = dict(type='ir.actions.act_window', res_model=REQUEST, res_id=req.id, view_mode='form')
         self.unlink()
         return result
+
 
 

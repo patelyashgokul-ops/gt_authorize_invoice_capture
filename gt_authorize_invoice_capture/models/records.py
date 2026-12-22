@@ -252,7 +252,7 @@ class Refund(models.Model):
     policy = fields.Selection(choices('always threshold manager'))
     threshold = fields.Monetary()
     operation_id = link('gt.authorize.operation', False)
-    state = fields.Selection(choices('draft submitted approved rejected processing completed cancelled exception'),
+    state = fields.Selection(choices('draft submitted approved rejected processing pending_settlement completed cancelled exception'),
                              required=True, default='draft')
     audit_ids = fields.One2many('gt.authorize.audit.event', 'refund_id')
     _original_state = models.Index('(original_id, state)')
