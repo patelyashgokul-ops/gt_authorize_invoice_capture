@@ -348,7 +348,8 @@ class ExceptionRecord(models.Model):
     resolved_at = fields.Datetime()
 
     def _open(self, operation, category):
-        access(operation, 'manager')
+        if not self.env.is_superuser():
+            access(operation, 'manager')
         access(operation.invoice_id)
         return super(Protected, clean(self).sudo()).create({
             'name': 'EX-' + uuid4().hex, 'company_id': operation.company_id.id,

@@ -67,7 +67,7 @@ class TestExecution(CaptureCase):
         self.assertEqual(op.processor_status, 'captured_unsettled')
         self.assertEqual(op.accounting_status, 'completed')
         self.assertEqual(self.invoice.amount_residual, 60)
-        self.assertEqual(self.invoice.gt_available, 60)
+        self.assertEqual(self.invoice.with_user(self.operator).gt_available, 60)
         self.assertEqual(op.payment_id.payment_transaction_id, op.transaction_id)
         self.assertFalse(op.payment_id.is_matched)
         op._account()
@@ -85,16 +85,16 @@ class TestExecution(CaptureCase):
         self.assertEqual(op.transaction_id.state, 'authorized')
         self.assertFalse(op.payment_id)
         self.assertEqual(self.invoice.amount_residual, 100)
-        self.assertEqual(self.invoice.gt_available, 60)
+        self.assertEqual(self.invoice.with_user(self.operator).gt_available, 60)
         mgr = op.with_user(self.manager)
         child = self.operations.sudo().browse(mgr.action_capture_authorized()['res_id'])
         self.assertEqual(child.id, mgr.action_capture_authorized()['res_id'])
-        self.assertEqual(self.invoice.gt_reserved, 40)
+        self.assertEqual(self.invoice.with_user(self.operator).gt_reserved, 40)
         self.assertEqual(self.process(child), 2)
         self.assertEqual(child.transaction_id, op.transaction_id)
         self.assertEqual(child.transaction_id.state, 'done')
         self.assertEqual(self.invoice.amount_residual, 60)
-        self.assertEqual(self.invoice.gt_available, 60)
+        self.assertEqual(self.invoice.with_user(self.operator).gt_available, 60)
 
     def test_timeout(self):
         op = self.queue()
@@ -112,7 +112,7 @@ class TestExecution(CaptureCase):
 
     def test_permissions(self):
         op = self.queue()
-        for role in (self.operator, self.outside_user if hasattr(self, 'outside_user') else self.outsider):
+        for role in (self.operator, self.outsider):
             with self.assertRaises(AccessError):
                 op.with_user(role).action_verify_processor()
             with self.assertRaises(AccessError):

@@ -74,6 +74,7 @@ def validate_charge(invoice, consent, value, current=None):
     value = amount(currency, value, invoice.amount_residual)
     if consent.limit_amount:
         amount(currency, value, consent.limit_amount)
+    invoice.env['gt.authorize.operation'].flush_model(['state'])
     ops = invoice.env['gt.authorize.operation'].sudo().search([('invoice_id', '=', invoice.id)])
     own = (current.original_id or current) if current else None
     other = ops.filtered(lambda o: o._reserved() and o != current and o != own)
