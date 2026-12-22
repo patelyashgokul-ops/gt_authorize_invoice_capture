@@ -287,8 +287,10 @@ class TestExecution(CaptureCase):
         with self.assertRaises(ValidationError):
             self.provider.write({'gt_enabled':False})
             self.queue()
+        other = self.env['payment.provider'].sudo().search([('code', '!=', 'authorize')], limit=1)
+        self.assertTrue(other)
         with self.assertRaises(ValidationError):
-            self.env['payment.provider'].sudo().search([('code','!=','authorize'), ('company_id','=',self.a.id)],limit=1).write({'gt_enabled': True})
+            other.with_company(other.company_id).write({'gt_enabled': True})
 
     def test_forgery(self):
         w = self.wizard()
