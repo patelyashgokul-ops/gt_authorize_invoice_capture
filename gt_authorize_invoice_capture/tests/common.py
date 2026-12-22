@@ -58,7 +58,7 @@ class CaptureCase(AccountTestInvoicingCommon):
         pm = p.payment_method_ids.filtered(lambda m: m.code == method)
         return cls.env['payment.token'].sudo().create(dict(
             provider_id=p.id, partner_id=cls.partner_a.id, payment_method_id=pm.id,
-            provider_ref='synthetic', authorize_profile='fixture'))
+            provider_ref='12345', authorize_profile='56789', payment_details='4242'))
 
     @classmethod
     def bill(cls, kind='out_invoice', post=True, **kw):

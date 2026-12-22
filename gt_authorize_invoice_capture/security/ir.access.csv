@@ -13,3 +13,4 @@ exception_company,Isolate Exceptions,gt.authorize.exception,,crud,"[('company_id
 audit_event_auditor,Read Audit History,gt.authorize.audit.event,auditor,r,
 audit_event_manager,Read Audit History,gt.authorize.audit.event,manager,r,
 audit_event_company,Isolate Audit History,gt.authorize.audit.event,,crud,"[('company_id', 'in', company_ids)]"
+wizard_operator,Confirm sandbox payment,gt.authorize.invoice.payment.wizard,operator,crud,

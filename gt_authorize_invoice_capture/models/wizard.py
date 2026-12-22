@@ -1,0 +1,99 @@
+from odoo import api, fields, models
+from odoo.exceptions import UserError
+
+from .execution import CAPTURED
+from .records import clean
+from ..services.validation import access, require, validate_consent, PREFIX
+
+
+class Invoice(models.Model):
+    _inherit = 'account.move'
+
+    gt_reserved = fields.Monetary(compute='_gt_summary', groups=PREFIX + 'reader')
+    gt_available = fields.Monetary(compute='_gt_summary', groups=PREFIX + 'reader')
+    gt_authorized = fields.Monetary(compute='_gt_summary', groups=PREFIX + 'reader')
+    gt_captured = fields.Monetary(compute='_gt_summary', groups=PREFIX + 'reader')
+    gt_pending = fields.Monetary(compute='_gt_summary', groups=PREFIX + 'reader')
+    gt_blocked = fields.Monetary(compute='_gt_summary', groups=PREFIX + 'reader')
+
+    @api.depends('amount_residual', 'gt_operation_ids.state', 'gt_operation_ids.processor_status',
+                 'gt_operation_ids.accounting_status')
+    def _gt_summary(self):
+        for inv in self:
+            ops = inv.gt_operation_ids
+            reserved = ops.filtered(lambda o: o._reserved())
+            inv.gt_reserved = sum(reserved.mapped('amount'))
+            inv.gt_available = max(0, inv.amount_residual - inv.gt_reserved)
+            inv.gt_authorized = sum(o.amount for o in reserved if o.processor_status == 'authorized')
+            inv.gt_captured = sum(o.amount for o in ops if o.processor_status in CAPTURED)
+            inv.gt_pending = sum(o.amount for o in reserved if o.accounting_status in ('pending', 'exception'))
+            inv.gt_blocked = sum(o.amount for o in reserved if o.state in ('unknown', 'processing'))
+
+    def action_gt_payment(self):
+        access(self, 'operator')
+        require(self.state == 'posted' and self.move_type == 'out_invoice' and self.gt_available > 0
+                and self.currency_id == self.env.ref('base.USD'), 'Select an open USD customer invoice.')
+        eligible = self.env['gt.authorize.invoice.payment.wizard']._eligible(self)
+        require(eligible, 'Activate consent for this customer and an eligible sandbox card first.')
+        return dict(type='ir.actions.act_window', res_model='gt.authorize.invoice.payment.wizard',
+                    view_mode='form', target='new', name='Authorize.Net Payment',
+                    context=dict(default_invoice_id=self.id, default_amount=self.gt_available,
+                                 default_consent_id=eligible[0].id))
+
+
+class Wizard(models.TransientModel):
+    _name = 'gt.authorize.invoice.payment.wizard'
+    _description = 'Confirm sandbox invoice payment'
+
+    invoice_id = fields.Many2one('account.move', required=True)
+    company_id = fields.Many2one(related='invoice_id.company_id')
+    partner_id = fields.Many2one(related='invoice_id.partner_id')
+    currency_id = fields.Many2one(related='invoice_id.currency_id')
+    total = fields.Monetary(related='invoice_id.amount_total')
+    residual = fields.Monetary(related='invoice_id.amount_residual')
+    reserved = fields.Monetary(related='invoice_id.gt_reserved')
+    available = fields.Monetary(related='invoice_id.gt_available')
+    eligible_ids = fields.Many2many('gt.authorize.consent', compute='_choices')
+    consent_id = fields.Many2one('gt.authorize.consent', required=True)
+    provider_id = fields.Many2one(related='consent_id.provider_id')
+    card = fields.Char(compute='_choices')
+    amount = fields.Monetary(required=True)
+    kind = fields.Selection([('authorize', 'Authorize only — reserve funds'),
+                             ('authorize_capture', 'Authorize and capture — collect payment')], required=True)
+    confirmed = fields.Boolean('I confirm this sandbox operation and amount')
+
+    def _eligible(self, inv):
+        access(inv, 'operator')
+        records = self.env['gt.authorize.consent'].search([
+            ('partner_id', '=', inv.partner_id.id), ('company_id', '=', inv.company_id.id),
+            ('state', '=', 'active')])
+        valid = records.browse()
+        for c in records:
+            try:
+                validate_consent(c)
+                valid |= c
+            except UserError:
+                continue
+        return valid
+
+    @api.depends('invoice_id', 'consent_id')
+    def _choices(self):
+        for w in self:
+            w.eligible_ids = w._eligible(w.invoice_id) if w.invoice_id else False
+            suffix = (w.consent_id.token_id.payment_details or '')[-4:]
+            w.card = 'Card •••• ' + (suffix if suffix.isdigit() else '')
+
+    def action_submit(self):
+        access(self, 'operator')
+        w = clean(self)
+        w.lock_for_update()
+        require(w.confirmed and w.consent_id in w._eligible(w.invoice_id), 'Confirm an eligible payment.')
+        key = 'wizard-%s' % w.id
+        ops = w.env['gt.authorize.operation']
+        existing = ops.search([('submission', '=', key)])
+        if existing:
+            existing._audit('duplicate')
+            return existing._open_operation()
+        op = ops.create(dict(invoice_id=w.invoice_id.id, consent_id=w.consent_id.id,
+                             amount=w.amount, kind=w.kind))
+        return op._queue_payment(key)

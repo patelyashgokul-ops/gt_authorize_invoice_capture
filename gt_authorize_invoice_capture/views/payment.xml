@@ -1,0 +1,57 @@
+<odoo>
+  <record id="dispatch_cron" model="ir.cron">
+    <field name="name">Authorize.Net sandbox dispatch</field>
+    <field name="model_id" ref="model_gt_authorize_operation"/>
+    <field name="state">code</field>
+    <field name="code">model._cron_dispatch()</field>
+    <field name="user_id" ref="base.user_root"/>
+    <field name="interval_number">1</field>
+    <field name="interval_type">minutes</field>
+  </record>
+  <record id="payment_wizard" model="ir.ui.view">
+    <field name="name">Confirm sandbox invoice payment</field>
+    <field name="model">gt.authorize.invoice.payment.wizard</field>
+    <field name="arch" type="xml">
+      <form>
+        <h3>Authorize.Net Sandbox</h3>
+        <group col="4">
+          <field name="invoice_id" readonly="1" force_save="1"/>
+          <field name="company_id"/><field name="partner_id"/><field name="currency_id"/>
+          <field name="total"/><field name="residual"/><field name="reserved"/><field name="available"/>
+          <field name="eligible_ids" invisible="1"/>
+          <field name="consent_id" domain="[('id','in',eligible_ids)]" options="{'no_create':True}"/>
+          <field name="provider_id"/><field name="card"/><field name="amount"/>
+        </group>
+        <group><field name="kind" widget="radio"/><field name="confirmed"/></group>
+        <footer>
+          <button name="action_submit" type="object" string="Queue Sandbox Payment" class="btn-primary" invisible="not confirmed"/>
+          <button special="cancel" string="Cancel"/>
+        </footer>
+      </form>
+    </field>
+  </record>
+  <record id="payment_invoice" model="ir.ui.view">
+    <field name="name">Invoice sandbox payment</field>
+    <field name="model">account.move</field>
+    <field name="inherit_id" ref="account.view_move_form"/>
+    <field name="arch" type="xml">
+      <xpath expr="//header" position="inside">
+        <button string="Authorize.Net Payment" name="action_gt_payment" type="object" groups="gt_authorize_invoice_capture.operator"
+          invisible="state != 'posted' or move_type != 'out_invoice' or gt_available &lt;= 0"/>
+      </xpath>
+      <xpath expr="//sheet/notebook" position="inside">
+        <page string="Authorize.Net" groups="gt_authorize_invoice_capture.reader" invisible="move_type != 'out_invoice'">
+          <group col="4">
+            <field name="gt_authorized" string="Authorized"/>
+            <field name="gt_captured" string="Captured (includes unsettled)"/>
+            <field name="gt_pending" string="Awaiting accounting"/>
+            <field name="gt_blocked" string="Processing or unknown"/>
+            <field name="gt_reserved" string="Reserved"/>
+            <field name="gt_available" string="Unreserved balance"/>
+          </group>
+          <field name="gt_operation_ids" readonly="1"/>
+        </page>
+      </xpath>
+    </field>
+  </record>
+</odoo>
