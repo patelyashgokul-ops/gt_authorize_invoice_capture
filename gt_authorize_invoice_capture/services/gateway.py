@@ -1,6 +1,6 @@
 """Sandbox only. No payloads or network exceptions cross this boundary."""
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import json
 import re
@@ -11,7 +11,7 @@ from .validation import require
 
 URL = 'https://apitest.authorize.net/xml/v1/request.api'
 TYPES = dict(authorize='authOnlyTransaction', authorize_capture='authCaptureTransaction',
-             capture='priorAuthCaptureTransaction')
+             capture='priorAuthCaptureTransaction', void='voidTransaction', refund='refundTransaction')
 STATUSES = dict(authorizedPendingCapture='authorized', capturedPendingSettlement='captured_unsettled',
                 settledSuccessfully='settled', expired='expired', voided='voided',
                 declined='declined', underReview='held', FDSPendingReview='held',
@@ -33,7 +33,9 @@ def normalize(data, ref, kind, original):
     tx = data.get('transactionResponse') or {}
     number = identifier(tx.get('transId'))
     code = str(tx.get('responseCode'))
-    if data.get('refId') != ref or original and original != number:
+    if data.get('refId') != ref or original and kind != 'refund' and original != number:
+        return Result(reason='reference_mismatch')
+    if kind == 'refund' and (number == original or str(tx.get('refTransID')) != original):
         return Result(reason='reference_mismatch')
     if code == '3':
         duplicate = any(str(e.get('errorCode')) == '11' for e in tx.get('errors', []))
@@ -42,9 +44,11 @@ def normalize(data, ref, kind, original):
         return Result('held', number, 'review')
     if data.get('messages', {}).get('resultCode') != 'Ok':
         return Result(reason='api_error')
-    if code == '2' and not original:
+    if code == '2' and (not original or kind == 'refund'):
         return Result('declined', number, 'declined')
     if code == '1' and number and not tx.get('errors') and tx.get('messages'):
+        if kind in ('void', 'refund'):
+            return Result('voided' if kind == 'void' else 'refund_pending', number, 'approved')
         return Result('authorized' if kind == 'authorize' else 'captured_unsettled', number, 'approved')
     return Result(reason='incomplete')
 
@@ -82,7 +86,13 @@ class Gateway:
 
     def submit(self):
         request = dict(transactionType=TYPES[self.kind], amount=self.amount)
-        if self.kind == 'capture':
+        if self.kind == 'void':
+            request = dict(transactionType=TYPES['void'], refTransId=self.original)
+        elif self.kind == 'refund':
+            request.update(profile=dict(customerProfileId=self.customer,
+                                        paymentProfile=dict(paymentProfileId=self.payment)),
+                           refTransId=self.original, order=dict(invoiceNumber=self.ref))
+        elif self.kind == 'capture':
             request.update(refTransId=self.original)
         else:
             request.update(profile=dict(customerProfileId=self.customer,
@@ -132,6 +142,7 @@ class Gateway:
             if not identifier(number):
                 return Result(reason='no_unique_match')
             tx = self._report('getTransactionDetails', transId=number)['transaction']
+            self.detail = tx
             status = STATUSES[tx['transactionStatus']]
             profile = tx.get('profile') or {}
             types = {TYPES[self.kind]}
@@ -155,3 +166,85 @@ class Gateway:
             return Result(status, number, 'verified')
         except Exception:
             return Result(reason='report_incomplete')
+
+    def settlement(self):
+        batch = self.detail['batch']
+        if batch['settlementState'] != 'settledSuccessfully':
+            raise ValueError()
+        stamp = datetime.fromisoformat(batch['settlementTimeUTC'].replace('Z', '+00:00'))
+        return stamp.replace(tzinfo=timezone.utc) if not stamp.tzinfo else stamp.astimezone(timezone.utc)
+
+    def history(self, start, end):
+        """Return linked credits by processor ID. Any incomplete page fails closed."""
+        calls = 0
+
+        def report(method, **args):
+            nonlocal calls
+            calls += 1
+            if calls > 64:
+                raise ValueError()
+            return self._report(method, **args)
+
+        def pages(method, **args):
+            ids = set()
+            total = None
+            for page in range(1, 11):
+                data = report(method, **args, paging=dict(limit=100, offset=page))
+                count = int(data['totalNumInResultSet'])
+                rows = data.get('transactions') or []
+                if total not in (None, count) or len(rows) != min(100, count - len(ids)):
+                    raise ValueError()
+                total = count
+                for row in rows:
+                    key = identifier(row['transId'])
+                    if not key or key in ids:
+                        raise ValueError()
+                    ids.add(key)
+                    yield row
+                if len(ids) == count:
+                    return
+            raise ValueError()
+
+        def rows():
+            cursor = start - timedelta(seconds=1)
+            while cursor < end:
+                stop = min(end, cursor + timedelta(days=30))
+                batches = report('getSettledBatchList',
+                                 firstSettlementDate=cursor.strftime('%Y-%m-%dT%H:%M:%SZ'),
+                                 lastSettlementDate=stop.strftime('%Y-%m-%dT%H:%M:%SZ'))
+                for batch in batches.get('batchList') or []:
+                    yield from pages('getTransactionList', batchId=batch['batchId'])
+                cursor = stop
+            yield from pages('getUnsettledTransactionList')
+
+        credits = {}
+        seen = set()
+        for row in rows():
+            number = str(row['transId'])
+            if number in seen:
+                raise ValueError()
+            seen.add(number)
+            if row['transactionStatus'] in ('settledSuccessfully', 'authorizedPendingCapture',
+                                             'capturedPendingSettlement', 'voided', 'declined', 'expired'):
+                continue
+            tx = report('getTransactionDetails', transId=number)['transaction']
+            if identifier(tx['transId']) != number or tx['transactionStatus'] != row['transactionStatus']:
+                raise ValueError()
+            if tx['transactionType'] != TYPES['refund']:
+                if row['transactionStatus'].startswith('refund'):
+                    raise ValueError()
+                continue
+            if not identifier(tx.get('refTransId')):
+                raise ValueError()
+            if str(tx['refTransId']) != self.number:
+                continue
+            status = {'refundPendingSettlement': 'refund_pending',
+                      'refundSettledSuccessfully': 'refunded'}[tx['transactionStatus']]
+            value = abs(Decimal(str(tx['settleAmount'])))
+            if (not value or not value.is_finite() or value != value.quantize(Decimal('.01'))
+                    or str(tx['responseCode']) != '1' or tx.get('currencyCode', 'USD') != 'USD'):
+                raise ValueError()
+            credits[number] = (float(value), status, (tx.get('order') or {}).get('invoiceNumber'))
+        if self.number not in seen:
+            raise ValueError()
+        return credits
