@@ -453,3 +453,45 @@ class TestAccounting(CaptureCase):
         self.assertEqual(receipt.accounting_status, 'not_required')
         self.assertFalse(receipt.transaction_id.payment_id)
         self.assertEqual(self.invoice.amount_residual, 100)
+
+
+@tagged('post_install', '-at_install')
+class TestFinancialEdges(CaptureCase):
+    def test_disconnected_methods(self):
+        op = self.settled()
+        journal = op.provider_id.journal_id
+        outgoing = journal.outbound_payment_method_line_ids.filtered(lambda line: line.code == 'manual')
+        for line in (self.line, outgoing):
+            line.ensure_one()
+            with self.env.cr.savepoint() as sp:
+                # Simulate incomplete configuration without deleting a native method.
+                self.env.cr.execute('UPDATE account_payment_method_line SET journal_id=NULL WHERE id=%s',
+                                    [line.id])
+                self.env.invalidate_all()
+                with self.assertRaises(ValidationError):
+                    op._journal()
+                sp.rollback()
+        op._journal()
+        self.assertFalse(self.calls)
+
+    def test_unknown_manual_capture(self):
+        auth = self.settled('authorize')
+        child = self.operations.sudo().browse(
+            auth.with_user(self.manager).action_capture_authorized()['res_id'])
+        self.assertTrue(child._claim())
+        child._apply_result(Result(reason='transport_or_format'))
+        self.assertEqual(child.state, 'unknown')
+        self.assertTrue(child._reserved())
+        self.assertFalse(child._claim())
+        self.status = 'capturedPendingSettlement'
+        child.with_user(self.manager).action_verify_processor()
+        self.assertEqual(child.transaction_id, auth.transaction_id)
+        self.assertEqual(auth.processor_status, 'captured_by_child')
+        self.assertTrue(child.recovery_required)
+        self.assertFalse(child.payment_id)
+        child.with_user(self.accountant).action_retry_accounting()
+        self.assertEqual(child.payment_id.amount, 50)
+        self.assertEqual(self.invoice.amount_residual, 50)
+        self.assertEqual(auth.posted_amount, 0)
+        self.assertEqual(child.posted_amount, 50)
+        self.assertFalse(self.calls)
