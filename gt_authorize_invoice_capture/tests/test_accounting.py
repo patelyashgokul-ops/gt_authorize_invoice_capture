@@ -497,7 +497,9 @@ class TestFinancialEdges(CaptureCase):
         self.assertFalse(self.calls)
 
     def test_shared_credit_note(self):
+        self.invoice = self.init_invoice('out_invoice', amounts=[50], taxes=[], post=True)
         op = self.settled()
+        self.assertEqual(self.invoice.amount_residual, 0)
         note = self.invoice._reverse_moves()
         note.invoice_line_ids.price_unit = 50
         note.action_post()
