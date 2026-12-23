@@ -207,8 +207,10 @@ class TestAccounting(CaptureCase):
             for rec in self.operations.search([('processor_reference','in',list(charges))]):
                 rec.with_user(self.manager).action_verify_processor()
             note = self.invoice._reverse_moves()
-            if note.state == 'draft':
-                note.action_post()
+            self.assertEqual(note.state, 'draft')
+            note.invoice_line_ids.price_unit = 750
+            note.action_post()
+            self.assertEqual(note.amount_residual, 750)
             before = note.amount_residual
             req = self.refunds.with_user(self.operator).create(dict(original_id=op.id, amount=750,
                 credit_note_id=note.id, reason='returned_goods'))
@@ -356,3 +358,64 @@ class TestAccounting(CaptureCase):
         self.assertEqual(receipt.payment_id.amount, 1000)
         self.assertEqual(receipt.payment_id.move_id.state, 'posted')
         self.assertEqual(self.invoice.amount_residual, 0)
+
+    def test_credit_note_ownership(self):
+        op = self.settled()
+        other = self.invoice.sudo().with_company(self.b).create(dict(
+            move_type='out_refund', company_id=self.b.id, partner_id=self.partner_a.id))
+        wrong_partner = self.bill(kind='out_refund', partner=self.partner_b)
+        for note in (other, wrong_partner):
+            with self.assertRaises((AccessError, ValidationError)), self.env.cr.savepoint():
+                self.refunds.with_user(self.operator).create(dict(original_id=op.id, amount=5,
+                    reason='returned_goods', credit_note_id=note.id))
+        self.assertFalse(op.requests)
+        self.assertFalse(self.calls)
+
+    def test_cross_company_journal(self):
+        op = self.accepted()
+        foreign = self.env['account.journal'].sudo().with_company(self.b).search([
+            ('company_id', '=', self.b.id), ('type', '=', 'bank')], limit=1)
+        self.assertTrue(foreign)
+        with self.assertRaises(UserError), self.env.cr.savepoint():
+            self.provider.journal_id = foreign
+            op._journal()
+
+    def test_lost_refund_accounting(self):
+        self.invoice = self.init_invoice('out_invoice', amounts=[1000], taxes=[], post=True)
+        self.active = self.consent(limit_amount=1000)
+        self.active.with_user(self.manager).action_activate()
+        op = self.settled(value=1000)
+        req = self.refunds.with_user(self.operator).create(dict(original_id=op.id, amount=250,
+            reason='duplicate'))
+        req.action_submit()
+        req = req.with_user(self.manager)
+        req.action_approve()
+        req.action_execute()
+        self.lost = True
+        child = req.operation_id.sudo()
+        self.assertTrue(child._claim())
+        child._apply_result(child._prepare_dispatch().submit())
+        self.assertEqual(child.state, 'unknown')
+        self.assertEqual(op.reserved_refunds, 250)
+        req.operation_id.action_verify_processor()
+        self.assertEqual(child.processor_reference, '800')
+        self.assertTrue(child.recovery_required)
+        self.assertFalse(child.payment_id)
+        child.with_user(self.accountant).action_retry_accounting()
+        self.assertEqual(child.payment_id.payment_type, 'outbound')
+        self.assertEqual(child.payment_id.amount, 250)
+        self.assertEqual(op.available_refund, 750)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_portal_refund_balance(self):
+        self.invoice = self.init_invoice('out_invoice', amounts=[1000], taxes=[], post=True)
+        self.active = self.consent(limit_amount=1000)
+        self.active.with_user(self.manager).action_activate()
+        op = self.settled(value=1000)
+        self.credits['901'] = dict(transId='901', refTransId='777', transactionType='refundTransaction',
+                                   transactionStatus='refundSettledSuccessfully', settleAmount='200', responseCode=1)
+        op.with_user(self.manager).action_verify_processor()
+        self.assertEqual(op.available_refund, 800)
+        self.assertEqual(op.exception_ids.category, 'external_refund_detected')
+        self.assertFalse(op.requests)
+        self.assertEqual(op.verification_ids.filtered(lambda e: e.source == 'external refund').amount, 200)

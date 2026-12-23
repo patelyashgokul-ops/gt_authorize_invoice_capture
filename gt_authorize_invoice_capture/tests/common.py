@@ -76,13 +76,13 @@ class CaptureCase(AccountTestInvoicingCommon):
                                            consent_id=(consent or self.active).id,
                                            kind='authorize_capture', amount=value))
 
-    def settled(self, kind='authorize_capture'):
+    def settled(self, kind='authorize_capture', value=50):
         self.provider.journal_id = self.company_data['default_journal_bank']
         self.line = self.provider.journal_id.inbound_payment_method_line_ids.filtered(
             lambda l: l.payment_provider_id == self.provider)
         self.line.payment_account_id = self.inbound_payment_method_line.payment_account_id
         wizard = self.env['gt.authorize.invoice.payment.wizard'].with_user(self.operator).create(dict(
-            invoice_id=self.invoice.id, consent_id=self.active.id, amount=50, kind=kind, confirmed=True))
+            invoice_id=self.invoice.id, consent_id=self.active.id, amount=value, kind=kind, confirmed=True))
         op = self.operations.browse(wizard.action_submit()['res_id']).sudo()
         self.assertTrue(op._claim())
         op._apply_result(Result('authorized' if kind == 'authorize' else 'captured_unsettled', '777'))
@@ -99,7 +99,7 @@ class CaptureCase(AccountTestInvoicingCommon):
                 key = kw['transId']
                 data['transaction'] = self.credits.get(key) or dict(transId='777', transactionStatus=self.status,
                     transactionType='authOnlyTransaction' if kind == 'authorize' else 'authCaptureTransaction',
-                    responseCode=1, authAmount=50, settleAmount=50, order=dict(invoiceNumber=op.merchant_ref),
+                    responseCode=1, authAmount=value, settleAmount=value, order=dict(invoiceNumber=op.merchant_ref),
                     profile=dict(customerProfileId='56789', customerPaymentProfileId='12345'),
                     batch=dict(batchId='1', settlementState='settledSuccessfully', settlementTimeUTC=self.stamp.isoformat()+'Z'))
             elif method == 'getSettledBatchList':
