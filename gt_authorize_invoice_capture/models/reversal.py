@@ -104,9 +104,12 @@ class Original(models.Model):
                 'Review unexpected native transactions.')
         return Gateway(self)
 
-    def _evidence(self, current=None, recovery=False):
+    def _evidence(self, current=None, recovery=False, verified=None):
         gateway = self._verified_origin(current)
-        result = gateway.verify()
+        if verified:
+            gateway, result = verified
+        else:
+            result = gateway.verify()
         require(result.status in (('authorized',) if self.kind == 'authorize'
                 else ('captured_unsettled', 'settled')), 'Original transaction cannot be verified.')
         detail = gateway.detail
@@ -127,8 +130,7 @@ class Original(models.Model):
                          deadline=stamp.replace(tzinfo=None) + timedelta(days=180))
             require(now() < self.deadline, 'Refund window expired.')
             credits = gateway.history(stamp, end)
-            if gateway.detail['batch'].get('batchId'):
-                self._bind_batch(gateway, gateway.detail)
+            self._bind_batch(gateway, gateway.detail)
             for number, (value, status, order) in credits.items():
                 if not self.child_ids.filtered(lambda c: c.kind == 'refund' and (
                         c.processor_reference == number or c.merchant_ref == order)):
@@ -297,6 +299,8 @@ class Original(models.Model):
                 req._change('released', state='cancelled')
             return
         if req and status in ACCEPTED:
+            if self.recovery_required and self.accounting_status == 'pending':
+                vals.update(recovery_required=True)
             if self.processor_status not in ACCEPTED:
                 if not verification:
                     parent._change('confirmed', confirmed_refunds=parent.currency_id.round(

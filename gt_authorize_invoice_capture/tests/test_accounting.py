@@ -1,6 +1,6 @@
 from unittest.mock import patch
 
-from odoo import fields, Command
+from odoo import fields
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tests import tagged
 
@@ -230,3 +230,56 @@ class TestAccounting(CaptureCase):
             self.assertEqual(op.batch_id.net, 9250)
             self.assertEqual(op.batch_id.unmatched, 1)
             self.assertEqual(sum(op.batch_id.operation_ids.mapped('managed_net')), 9250)
+
+    def test_payment_rebinding(self):
+        op = self.accepted()
+        op._account()
+        self.assertTrue(op.payment_id)
+        self.assertFalse(op.payment_id.payment_token_id)
+        with self.assertRaises(ValidationError):
+            op.payment_id.with_user(self.manager).write({'payment_transaction_id': False})
+        with self.assertRaises(ValidationError):
+            self.paid.matched_payment_ids.with_user(self.manager).write({
+                'payment_transaction_id': op.transaction_id.id})
+
+    def test_failure_and_older_status(self):
+        op = self.settled()
+        mgr = op.with_user(self.manager)
+        mgr.action_verify_processor()
+        self.assertEqual(op.processor_status, 'settled')
+        batch = op.batch_id
+        for status in ('capturedPendingSettlement', 'settlementError'):
+            self.status = status
+            mgr.action_verify_processor()
+            self.assertEqual(op.processor_status, 'settled')
+            self.assertEqual(op.batch_id, batch)
+        self.assertIn('settlement_failed', op.exception_ids.mapped('category'))
+        self.assertIn('settlement_mismatch', op.exception_ids.mapped('category'))
+        self.assertEqual(batch.net, 50)
+
+    def test_method_preflight(self):
+        op = self.accepted()
+        op._journal()
+        journal = self.provider.journal_id
+        with self.env.cr.savepoint() as sp:
+            self.provider.journal_id = False
+            with self.assertRaises(ValidationError):
+                op._journal()
+            sp.rollback()
+        self.assertEqual(self.provider.journal_id, journal)
+        self.line.payment_account_id = False
+        with self.assertRaises(ValidationError):
+            op._journal()
+
+    def test_unknown_recovery_no_post(self):
+        op = self.accepted()
+        op._change('blocked', accounting_status='exception', recovery_required=True)
+        data = dict(messages=dict(resultCode='Ok'), transaction=dict(transId='770',
+                    transactionType='authCaptureTransaction', transactionStatus='capturedPendingSettlement',
+                    order=dict(invoiceNumber=op.merchant_ref), authAmount=40, settleAmount=40))
+        with patch.object(Gateway, '_post', return_value=data) as post:
+            op.with_user(self.manager).action_verify_processor()
+            self.assertEqual(post.call_args.args[0], 'getTransactionDetails')
+            self.assertEqual(op.accounting_status, 'exception')
+            self.assertFalse(op.payment_id)
+            self.assertTrue(op.recovery_required)

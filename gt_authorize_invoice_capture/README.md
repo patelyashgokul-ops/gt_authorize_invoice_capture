@@ -1,6 +1,6 @@
 # Authorize.Net Invoice Capture
 
-Golok Technology · Odoo 20 Community · 20.0.3.0.0 · OPL-1 · USD 199
+Golok Technology · Odoo 20 Community · 20.0.4.0.0 · OPL-1 · USD 199
 
 This version queues USD sandbox card payments on posted customer invoices.
 Production dispatch is disabled. Complete a dedicated sandbox verification
@@ -12,7 +12,7 @@ before any release. Reversal workflows are for sandbox evaluation only.
 2. As Settings administrator configure an active native sandbox Authorize.Net
    provider with USD as the only currency, in a USD company. Enable backend
    operations on the Invoice Capture tab. Use one configuration per merchant. Assign a bank journal in that company
-   and a separate outstanding receipts account on its provider payment method.
+   and a separate outstanding receipts account on its provider payment method. Configure one manual outbound method with an outstanding payments account. Both outstanding accounts must allow reconciliation.
    Keep the scheduled action Authorize.Net sandbox dispatch enabled.
 3. Assign Payment Operator to prepare consent and payment drafts, Payment Manager
    to verify consent and approve refunds, Payment Accountant to request refunds,
@@ -37,8 +37,7 @@ before any release. Reversal workflows are for sandbox evaluation only.
 7. For unknown or held results do not charge again. A manager can use
    **Verify Processor Status** and check the merchant interface. If evidence
    is inconclusive leave the reservation in place and escalate. For accounting
-   exceptions correct the journal or reconciliation issue and use **Retry
-   Accounting**. Captured amounts may still await settlement. Bank matching
+   exceptions correct the journal or reconciliation issue and use **Recover Accounting**. Captured amounts may still await settlement. Bank matching
    remains separate. Do not collect the same invoice outside this workflow.
 
 Changing the native login, company or live mode invalidates the merchant
@@ -69,7 +68,7 @@ even while settlement is pending.
 **Verify Refund Status** and **Verify Void Status** only read gateway data.
 Acceptance may precede settlement. Never retry an unknown operation or
 submit a competing credit from the merchant portal. Escalate ambiguous
-reports, expired windows and account mismatches. **Retry Accounting**
+reports, expired windows and account mismatches. **Recover Accounting**
 only retries the local ledger handoff. A confirmed, unmatched receipt void
 can cancel the native payment and reopen the invoice. No credit notes,
 tax adjustments or bank settlement entries are generated.
@@ -79,5 +78,30 @@ manual review. The default refund window is 180 days from verified settlement.
 Actual processor restrictions and profile responses still need dedicated
 sandbox verification. No production execution or live verification.
 
+## Financial controls
+
+**Processor Settlements** shows verified batch identities and managed USD
+captures less refunds. A listed batch may include other merchant transactions.
+Incomplete coverage requires review. **Financial Reconciliation** shows
+sandbox operations, outstanding authorizations, pending amounts and settled
+flow. A batch total excludes fees and does not establish a bank deposit.
+Use the linked journal entry and reconciled statement lines for accounting review.
+
+Managers can verify processor status. The separate **Authorize.Net sandbox
+verification** scheduled action is off by default. An administrator can enable
+it after confirming merchant access. Its default interval is 30 minutes.
+It reads processor reports and updates local evidence. It cannot submit
+charges, voids or refunds. Keep the dispatch job separate.
+
+Assign at least one active Payment Manager per company for review activities.
+Acknowledging an exception preserves the financial hold. A Payment Accountant
+can select **Recover Accounting** after checking the identified payment and
+the invoice or credit note. Correct configuration problems first. Recovery
+uses the current open accounting date and refuses a locked submission period.
+There is no date override. If the processor record conflicts with Odoo, keep
+the reservation and escalate to the accountant and merchant support. Portal
+transactions require review. No automatic external refund adoption is provided.
+
 [Schedule Demo - Authorize.Net Invoice Capture](mailto:patelyash.gokul@gmail.com?subject=Schedule%20Demo%20-%20Authorize.Net%20Invoice%20Capture)
 · Support patelyash.gokul@gmail.com
+

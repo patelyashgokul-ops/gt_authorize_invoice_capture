@@ -152,7 +152,7 @@ class Monitoring(models.Model):
                 numbers = {identifier(row['transId']) for row in gateway.pages('getTransactionList', batchId=reference)}
             if set(batch.operation_ids.mapped('processor_reference')) <= numbers:
                 values.update(coverage='listed', reported_count=len(numbers))
-        except Exception:
+        except (ValueError, KeyError, TypeError, OSError):
             pass
         super(Protected, batch).write(values)
         self._observe('batch', values['coverage'], self.processor_reference, self.amount, batch)
@@ -168,7 +168,6 @@ class Monitoring(models.Model):
             self._issue('settlement_status_unknown')
 
     def _verify_charge(self):
-        self._check_owner()
         gateway = Gateway(self)
         result = gateway.verify()
         status = result.status
@@ -189,15 +188,25 @@ class Monitoring(models.Model):
             return False
         if status == 'settled' and self.settled_at:
             try:
-                require(gateway.settlement().replace(tzinfo=None) == self.settled_at, 'Settlement changed.')
+                require(gateway.settlement().replace(tzinfo=None) == self.settled_at
+                        and (not self.batch_id or self.batch_id.batch_ref == identifier(
+                            gateway.detail['batch'].get('batchId'))), 'Settlement changed.')
             except (KeyError, TypeError, ValueError, UserError):
                 self._issue('settlement_mismatch')
                 return False
         if self.external_hold:
             return False
         self._apply_result(result, verification=True)
-        if status == 'settled' and self.processor_status == status and self.accounting_status != 'completed':
-            self._bind_batch(gateway, gateway.detail)
+        if status == 'settled' and self.processor_status == status:
+            if self.accounting_status == 'completed':
+                try:
+                    self._evidence(verified=(gateway, result))
+                except UserError:
+                    self._change('blocked', balance_verified=False)
+                    self._issue('reporting_coverage_incomplete')
+                    return False
+            else:
+                self._bind_batch(gateway, gateway.detail)
         if self.accounting_status == 'completed' and (
                 not self.payment_id or self.payment_id.move_id.state != 'posted'
                 or self.payment_id.payment_transaction_id != self.transaction_id
@@ -215,6 +224,7 @@ class Monitoring(models.Model):
         self.invoice_id._gt_fence()
         (self.original_id | self).sorted('id').lock_for_update()
         self.provider_id.lock_for_update()
+        self._check_owner()
         unknown = self.state == 'unknown'
         success = False
         if self.kind in ('refund', 'void'):
@@ -231,16 +241,9 @@ class Monitoring(models.Model):
         if success and self.state != 'unknown':
             self._resolve_verified({'unknown_processor_outcome', 'refund_processor_unknown',
                                     'void_processor_unknown', 'processor_reference_missing'})
-            if (unknown or self.env.uid == SUPERUSER_ID) and self.accounting_status == 'pending':
+            if self.accounting_status == 'pending' and (unknown or self.recovery_required or self.env.uid == SUPERUSER_ID):
                 self._change('blocked', recovery_required=True)
                 self._issue('accounting_payment_missing')
-            if self.processor_status == 'settled' and self.accounting_status == 'completed':
-                try:
-                    self._evidence()
-                except UserError:
-                    self._change('blocked', balance_verified=False)
-                    self._issue('reporting_coverage_incomplete')
-                    success = False
         self._change('verified', last_poll=now(), poll_failures=0 if success else self.poll_failures + 1)
 
     @api.model

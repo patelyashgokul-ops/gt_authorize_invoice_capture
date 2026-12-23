@@ -97,9 +97,30 @@ class Transaction(models.Model):
         if self.sudo().gt_operation_ids:
             require(self.env.context.get('gt_internal') is _INTERNAL and self.state == 'done'
                     and self.provider_reference, 'Managed payment requires confirmed processor evidence.')
+            # The transaction already owns the token. Do not arm a new token charge on the payment.
+            extra_create_values['payment_token_id'] = False
             if self.operation == 'refund':
                 method = self.provider_id.journal_id.outbound_payment_method_line_ids.filtered(
                     lambda line: line.code == 'manual')
                 method.ensure_one()
                 extra_create_values['payment_method_line_id'] = method.id
         return super()._create_payment(**extra_create_values)
+
+
+class Payment(models.Model):
+    _inherit = 'account.payment'
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        payments = super().create(vals_list)
+        if self.env.context.get('gt_internal') is not _INTERNAL:
+            payments.sudo().payment_transaction_id._gt_unmanaged()
+        return payments
+
+    def write(self, vals):
+        if self.env.context.get('gt_internal') is not _INTERNAL:
+            if 'payment_transaction_id' in vals and vals['payment_transaction_id']:
+                self.env['payment.transaction'].sudo().browse(vals['payment_transaction_id'])._gt_unmanaged()
+            if {'payment_transaction_id', 'payment_token_id'} & vals.keys():
+                self.sudo().payment_transaction_id._gt_unmanaged()
+        return super().write(vals)

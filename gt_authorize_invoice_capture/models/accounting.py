@@ -116,6 +116,9 @@ class Accounting(models.Model):
                         before - document.amount_residual - self.amount)), 'Reconciliation mismatch.')
         if not tx.payment_id:
             tx.payment_id = pay
+        if not tx.is_post_processed:
+            tx._post_process_with_lock()
+        require(tx.payment_id == pay and tx.is_post_processed, 'Native processing incomplete.')
         return pay
 
     def _correct_void(self, tx):

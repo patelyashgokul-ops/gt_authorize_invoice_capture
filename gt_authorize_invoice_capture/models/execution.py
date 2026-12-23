@@ -159,8 +159,12 @@ class Execution(models.Model):
                 evidence = Gateway(self).verify()
             except UserError:
                 return Result(reason='scope_unavailable')
+            if evidence.status in CAPTURED:
+                self.original_id._change('blocked', external_hold=True, recovery_required=True)
+                self.original_id._issue('external_capture_detected')
+                return Result(reason='external_capture')
             if evidence.status != 'authorized':
-                return evidence if evidence.status in CAPTURED + ('voided', 'expired') else Result()
+                return evidence if evidence.status in ('voided', 'expired') else Result()
         try:
             self._validate()
             gateway = Gateway(self)
@@ -232,7 +236,7 @@ class Execution(models.Model):
                 tx._set_done()
             if self.accounting_status == 'not_required':
                 values.update(accounting_status='pending')
-            elif self.accounting_status == 'exception':
+            elif self.accounting_status == 'exception' or self.recovery_required:
                 values.update(recovery_required=True, error_summary=self.error_summary)
         require(tx.state == ('authorized' if status == 'authorized' else 'done'),
                 'Native state conflict.')
