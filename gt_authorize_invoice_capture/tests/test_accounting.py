@@ -1,0 +1,167 @@
+from unittest.mock import patch
+
+from odoo import fields, Command
+from odoo.exceptions import AccessError, ValidationError
+from odoo.tests import tagged
+
+from .common import CaptureCase
+from ..services.gateway import Gateway, Result
+
+
+@tagged('post_install', '-at_install')
+class TestAccounting(CaptureCase):
+    def setUp(self):
+        super().setUp()
+        self.provider.journal_id = self.company_data['default_journal_bank']
+        self.line = self.provider.journal_id.inbound_payment_method_line_ids.filtered(
+            lambda l: l.payment_provider_id == self.provider)
+        self.line.payment_account_id = self.inbound_payment_method_line.payment_account_id
+
+    def accepted(self, amount=40, reference='770'):
+        wizard = self.env['gt.authorize.invoice.payment.wizard'].with_user(self.operator).create(dict(
+            invoice_id=self.invoice.id, consent_id=self.active.id, amount=amount,
+            kind='authorize_capture', confirmed=True))
+        op = self.operations.browse(wizard.action_submit()['res_id']).sudo()
+        self.assertTrue(op._claim())
+        op._apply_result(Result('captured_unsettled', reference, 'approved'))
+        return op
+
+    def test_multiple_receipts(self):
+        self.invoice = self.init_invoice('out_invoice', amounts=[5000], taxes=[], post=True)
+        self.active = self.consent(limit_amount=5000)
+        self.active.with_user(self.manager).action_activate()
+        first = self.accepted(2000)
+        first._account()
+        second = self.accepted(1500, '771')
+        second._account()
+        self.assertEqual(self.invoice.amount_residual, 1500)
+        self.assertEqual(len((first | second).payment_id), 2)
+        for op in first | second:
+            self.assertEqual(op.payment_id.payment_transaction_id, op.transaction_id)
+            self.assertEqual(op.payment_id.partner_id, self.partner_a)
+            self.assertEqual(op.payment_id.company_id, self.a)
+            self.assertEqual(op.payment_id.move_id.state, 'posted')
+            self.assertFalse(op.bank_line_ids)
+            self.assertEqual(op.payment_id.move_id.line_ids.filtered(
+                lambda l: l.account_id == self.line.payment_account_id).balance, op.amount)
+
+    def test_reconcile_only(self):
+        op = self.accepted()
+        op._account()
+        payment = op.payment_id
+        payment.move_id.line_ids.remove_move_reconcile()
+        self.assertEqual(self.invoice.amount_residual, 100)
+        op._change('blocked', payment_id=False, accounting_status='exception')
+        with patch.object(Gateway, '_post') as post:
+            for _ in range(2):
+                op.with_user(self.accountant).action_retry_accounting()
+            post.assert_not_called()
+        self.assertEqual(op.payment_id, payment)
+        self.assertEqual(self.invoice.amount_residual, 60)
+        self.assertEqual(self.env['account.payment'].search_count([
+            ('payment_transaction_id', '=', op.transaction_id.id)]), 1)
+
+    def test_missing_transaction(self):
+        op = self.accepted()
+        tx = op.transaction_id
+        op._change('blocked', transaction_id=False)
+        op.with_user(self.accountant).action_retry_accounting()
+        self.assertEqual(op.transaction_id, tx)
+        self.assertEqual(self.invoice.amount_residual, 60)
+
+    def test_residual_change(self):
+        op = self.accepted()
+        self._register_payment(self.invoice, amount=80)
+        op._account()
+        self.assertEqual(op.accounting_status, 'exception')
+        self.assertFalse(op.payment_id)
+        self.assertEqual(self.invoice.amount_residual, 20)
+        self.assertEqual(op.processor_status, 'captured_unsettled')
+
+    def test_outgoing_required(self):
+        self.outbound_payment_method_line.payment_account_id = False
+        with self.assertRaises(ValidationError):
+            self.accepted()
+
+    def test_locked_recovery(self):
+        op = self.accepted()
+        self.a.sudo().fiscalyear_lock_date = fields.Date.today()
+        op.with_user(self.accountant).action_retry_accounting()
+        self.assertFalse(op.payment_id)
+        self.assertEqual(op.exception_ids.category, 'accounting_period_locked')
+        self.assertEqual(self.invoice.amount_residual, 100)
+
+    def test_activity_resolution(self):
+        op = self.accepted()
+        original = self.line.payment_account_id
+        self.line.payment_account_id = False
+        op._account()
+        op._account()
+        issue = op.exception_ids
+        self.assertEqual(issue.occurrences, 2)
+        self.assertTrue(issue.activity_id)
+        self.assertIn(self.a, issue.responsible_id.company_ids)
+        issue.with_user(self.accountant).action_acknowledge()
+        self.assertTrue(op._reserved())
+        for user in (self.operator, self.auditor, self.other):
+            with self.assertRaises(AccessError):
+                issue.with_user(user).action_recover()
+        with self.assertRaises(AccessError):
+            issue.with_user(self.manager).write({'state': 'resolved'})
+        self.line.payment_account_id = original
+        issue.with_user(self.accountant).action_recover()
+        self.assertEqual(issue.state, 'resolved')
+        self.assertFalse(issue.activity_id)
+        self.assertEqual(issue.resolved_by, self.accountant)
+        self.assertEqual(self.invoice.amount_residual, 60)
+
+    def test_batch_and_external(self):
+        op = self.settled()
+        self.credits['900'] = dict(transId='900', refTransId='777', transactionType='refundTransaction',
+                                   transactionStatus='refundPendingSettlement', settleAmount='20', responseCode=1)
+        for _ in range(2):
+            op.with_user(self.manager).action_verify_processor()
+        self.assertEqual(op.available_refund, 30)
+        self.assertEqual(op.batch_id.net, 50)
+        self.assertEqual(op.batch_id.managed_count, 1)
+        self.assertFalse(op.bank_line_ids)
+        self.assertFalse(op.requests)
+        self.assertIn('external_refund_detected', op.exception_ids.mapped('category'))
+        self.assertTrue(op.verification_ids)
+        for rec in [op.batch_id, op.verification_ids]:
+            with self.assertRaises(AccessError):
+                rec.with_user(self.manager).write({'name': 'forged'})
+            with self.assertRaises(AccessError):
+                rec.with_user(self.other).with_context(allowed_company_ids=self.b.ids).read(['name'])
+        self.assertFalse(self.calls)
+
+    def test_external_capture(self):
+        op = self.settled('authorize')
+        self.status = 'capturedPendingSettlement'
+        op.with_user(self.manager).action_verify_processor()
+        self.assertTrue(op.external_hold)
+        self.assertEqual(op.exception_ids.category, 'external_capture_detected')
+        self.assertFalse(op.payment_id)
+        self.assertTrue(op._reserved())
+
+    def test_external_void(self):
+        op = self.settled()
+        self.status = 'voided'
+        op.with_user(self.manager).action_verify_processor()
+        self.assertTrue(op.external_hold)
+        self.assertEqual(op.payment_id.move_id.state, 'posted')
+        self.assertEqual(op.exception_ids.category, 'external_void_detected')
+
+    def test_read_limit_retry(self):
+        op = self.accepted()
+        gate = Gateway(op)
+        with patch.object(Gateway, '_post', side_effect=[TimeoutError(), dict(
+                messages=dict(resultCode='Ok'), totalNumInResultSet=1000, transactions=[])]) as post:
+            with self.assertRaises(ValueError):
+                list(gate.pages('getUnsettledTransactionList'))
+            self.assertEqual(post.call_count, 2)
+        with patch.object(Gateway, '_post') as post:
+            with self.assertRaises(ValueError):
+                gate._report('createTransaction')
+            post.assert_not_called()
+
