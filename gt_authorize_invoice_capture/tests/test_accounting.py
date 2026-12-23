@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 from odoo import fields
-from odoo.exceptions import AccessError, ValidationError
+from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import tagged
 
 from .common import CaptureCase
@@ -261,11 +261,9 @@ class TestAccounting(CaptureCase):
         op = self.accepted()
         op._journal()
         journal = self.provider.journal_id
-        with self.env.cr.savepoint() as sp:
+        # Native inverse rejects removal from an installed provider.
+        with self.assertRaises(UserError), self.env.cr.savepoint():
             self.provider.journal_id = False
-            with self.assertRaises(ValidationError):
-                op._journal()
-            sp.rollback()
         self.assertEqual(self.provider.journal_id, journal)
         self.line.payment_account_id = False
         with self.assertRaises(ValidationError):
@@ -283,3 +281,78 @@ class TestAccounting(CaptureCase):
             self.assertEqual(op.accounting_status, 'exception')
             self.assertFalse(op.payment_id)
             self.assertTrue(op.recovery_required)
+
+    def test_void_accounting_repair(self):
+        receipt = self.settled()
+        self.status = 'capturedPendingSettlement'
+        wizard = self.env['gt.authorize.refund.wizard'].with_user(self.manager).create(dict(
+            original_id=receipt.id, mode='void', amount=50, confirmed=True, reason='duplicate'))
+        void = self.operations.browse(wizard.action_confirm()['res_id']).sudo()
+        self.assertTrue(void._claim())
+        void._apply_result(void._prepare_dispatch().submit())
+        self.assertEqual(len(self.calls), 1)
+        account = self.line.payment_account_id
+        self.line.payment_account_id = False
+        void._account()
+        self.assertEqual(void.processor_status, 'voided')
+        self.assertEqual(void.accounting_status, 'exception')
+        self.assertTrue(void._reserved())
+        self.assertEqual(receipt.payment_id.move_id.state, 'posted')
+        self.line.payment_account_id = account
+        with patch.object(Gateway, '_post') as post:
+            for _ in range(2):
+                void.with_user(self.accountant).action_retry_accounting()
+            post.assert_not_called()
+        self.assertEqual(void.accounting_status, 'completed')
+        self.assertEqual(receipt.payment_id.move_id.state, 'cancel')
+        self.assertEqual(self.invoice.amount_residual, 100)
+
+    def test_unknown_authorization(self):
+        wizard = self.env['gt.authorize.invoice.payment.wizard'].with_user(self.operator).create(dict(
+            invoice_id=self.invoice.id, consent_id=self.active.id, amount=40, kind='authorize', confirmed=True))
+        op = self.operations.browse(wizard.action_submit()['res_id']).sudo()
+        self.assertTrue(op._claim())
+        op._apply_result(Result('unknown', '720', 'timeout'))
+        detail = dict(messages=dict(resultCode='Ok'), transaction=dict(transId='720', authAmount=40,
+            transactionType='authOnlyTransaction', transactionStatus='authorizedPendingCapture',
+            responseCode=1, order=dict(invoiceNumber=op.merchant_ref)))
+        with patch.object(Gateway, '_post', return_value=detail) as report:
+            op.with_user(self.manager).action_verify_processor()
+            report.assert_called_once_with('getTransactionDetails', transId='720')
+        self.assertEqual(op.transaction_id.state, 'authorized')
+        self.assertEqual(op.exception_ids.state, 'resolved')
+        self.assertTrue(op._reserved())
+        self.assertFalse(op.payment_id)
+        self.assertEqual(self.invoice.amount_residual, 100)
+
+    def test_report_scope_and_statistics(self):
+        op = self.accepted()
+        gate = Gateway(op)
+        data = dict(messages=dict(resultCode='Ok'), batch=dict(batchId='33', statistics=[dict(chargeCount=2)]))
+        with patch.object(Gateway, '_post', return_value=data) as report:
+            self.assertEqual(gate.statistics('33'), [dict(chargeCount=2)])
+            report.assert_called_once_with('getBatchStatistics', batchId='33')
+            with self.assertRaises(ValueError):
+                gate.statistics('34')
+        with self.env.cr.savepoint() as sp:
+            op._change('blocked', scope='unverified')
+            with self.assertRaises(ValidationError):
+                Gateway(op)
+            sp.rollback()
+
+    def test_payment_recovery_without_mutation(self):
+        self.invoice = self.init_invoice('out_invoice', amounts=[1000], taxes=[], post=True)
+        self.active = self.consent(limit_amount=1000)
+        self.active.with_user(self.manager).action_activate()
+        receipt = self.accepted(1000)
+        account = self.line.payment_account_id
+        self.line.payment_account_id = False
+        receipt._account()
+        self.assertFalse(receipt.payment_id)
+        self.line.payment_account_id = account
+        with patch.object(Gateway, '_post') as send:
+            receipt.with_user(self.accountant).action_retry_accounting()
+            send.assert_not_called()
+        self.assertEqual(receipt.payment_id.amount, 1000)
+        self.assertEqual(receipt.payment_id.move_id.state, 'posted')
+        self.assertEqual(self.invoice.amount_residual, 0)
