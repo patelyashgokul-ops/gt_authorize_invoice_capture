@@ -155,8 +155,11 @@ class TestReversal(CaptureCase):
         req = self.request(op, 50)
         req.action_execute()
         child = req.operation_id
+        self.assertTrue(child.sudo()._claim())
+        result = child.sudo()._prepare_dispatch().submit()
+        child.sudo()._apply_result(result)
         self.line.payment_account_id = False
-        self.dispatch(child)
+        child.sudo()._account()
         self.assertEqual(child.accounting_status, 'exception')
         self.line.payment_account_id = self.inbound_payment_method_line.payment_account_id
         child.with_user(self.accountant).action_retry_accounting()

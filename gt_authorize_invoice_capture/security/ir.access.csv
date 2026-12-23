@@ -16,3 +16,7 @@ audit_event_company,Isolate Audit History,gt.authorize.audit.event,,crud,"[('com
 refund_operator,Request refunds,gt.authorize.refund.request,operator,c,
 reversal_operator,Confirm reversal,gt.authorize.refund.wizard,operator,crud,
 wizard_operator,Confirm sandbox payment,gt.authorize.invoice.payment.wizard,operator,crud,
+batch_read,Read settlement,gt.authorize.settlement.batch,reader,r,
+batch_company,Isolate settlement,gt.authorize.settlement.batch,,crud,"[('company_id', 'in', company_ids)]"
+verification_read,Read verification,gt.authorize.verification.event,reader,r,
+verification_company,Isolate verification,gt.authorize.verification.event,,crud,"[('company_id', 'in', company_ids), ('operation_id', 'access', 'read')]"

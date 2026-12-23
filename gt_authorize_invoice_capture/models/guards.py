@@ -92,3 +92,14 @@ class Transaction(models.Model):
             return super()._post_process_with_lock()
         other = self.filtered(lambda tx: not tx.sudo().gt_operation_ids)
         return super(Transaction, other)._post_process_with_lock()
+
+    def _create_payment(self, **extra_create_values):
+        if self.sudo().gt_operation_ids:
+            require(self.env.context.get('gt_internal') is _INTERNAL and self.state == 'done'
+                    and self.provider_reference, 'Managed payment requires confirmed processor evidence.')
+            if self.operation == 'refund':
+                method = self.provider_id.journal_id.outbound_payment_method_line_ids.filtered(
+                    lambda line: line.code == 'manual')
+                method.ensure_one()
+                extra_create_values['payment_method_line_id'] = method.id
+        return super()._create_payment(**extra_create_values)

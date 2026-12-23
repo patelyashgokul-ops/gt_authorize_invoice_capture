@@ -77,7 +77,7 @@ class Original(models.Model):
         self.token_id._gt_validate(p, self.partner_id)
         self._check_owner()
         tx = self.transaction_id
-        require(self.kind in ('authorize', 'capture', 'authorize_capture') and self.state == 'succeeded'
+        require(not self.external_hold and self.kind in ('authorize', 'capture', 'authorize_capture') and self.state == 'succeeded'
                 and self.processor_status in ('authorized', 'captured_unsettled', 'settled')
                 and self.environment == 'sandbox' and self.scope == p.gt_scope == self.token_id.gt_scope
                 and identifier(self.processor_reference) and self.merchant_ref
@@ -127,6 +127,13 @@ class Original(models.Model):
                          deadline=stamp.replace(tzinfo=None) + timedelta(days=180))
             require(now() < self.deadline, 'Refund window expired.')
             credits = gateway.history(stamp, end)
+            if gateway.detail['batch'].get('batchId'):
+                self._bind_batch(gateway, gateway.detail)
+            for number, (value, status, order) in credits.items():
+                if not self.child_ids.filtered(lambda c: c.kind == 'refund' and (
+                        c.processor_reference == number or c.merchant_ref == order)):
+                    self._observe('external refund', status, number, value)
+                    self._issue('external_refund_detected')
         except UserError:
             raise
         except Exception:
@@ -151,6 +158,8 @@ class Original(models.Model):
         total = self.currency_id.round(sum(row[0] for row in credits.values()))
         require(self.confirmed_refunds <= total <= self.amount, 'Conflicting refund totals.')
         self._change('verified', confirmed_refunds=total, balance_verified=True)
+        if recovery:
+            return credits, gateway
         return credits
 
     def action_refresh_balance(self):
@@ -228,6 +237,7 @@ class Original(models.Model):
             access(actor, 'manager')
             require(actor.env.user.active and self.fingerprint == self._reversal_digest(), 'Intent changed.')
             self._check_owner()
+            actor._journal()
             self.original_id._evidence(self)
             require(now() - self.submitted_at < timedelta(minutes=4),
                     'Dispatch review took too long. Verify again.')
@@ -294,6 +304,8 @@ class Original(models.Model):
                 tx._set_done()
                 require(tx.state == 'done', 'Refund transaction conflict.')
                 vals.update(accounting_status='pending')
+            if self.accounting_status == 'exception':
+                vals.update(recovery_required=True, error_summary=self.error_summary)
             self._change('confirmed', state='succeeded', processor_status=status, **vals)
             req._change('confirmed', state=(
                 ('completed' if status == 'refunded' else 'pending_settlement')
@@ -330,7 +342,7 @@ class Original(models.Model):
             if op.kind == 'void':
                 result = parent._verified_origin(op).verify()
             else:
-                credits = parent._evidence(op, recovery=True)
+                credits, gateway = parent._evidence(op, recovery=True)
                 matches = [(ref, row) for ref, row in credits.items() if row[2] == op.merchant_ref]
                 if len(matches) == 1 and matches[0][1][0] == op.amount:
                     ref, row = matches[0]
@@ -339,65 +351,9 @@ class Original(models.Model):
             parent._change('blocked', balance_verified=False)
         self._audit('verified')
         op._apply_result(result, verification=True)
-
-    def action_retry_accounting(self):
-        if self.kind not in REVERSALS:
-            return super().action_retry_accounting()
-        access(self, 'accountant')
-        clean(self).sudo()._account()
-
-    def _account(self):
-        if self.kind not in REVERSALS:
-            return super()._account()
-        req = self.request_id
-        (self.invoice_id | req.credit_note_id)._gt_fence()
-        self.lock_for_update()
-        if self.accounting_status not in ('pending', 'exception') or self.state != 'succeeded':
-            return
-        try:
-            with self.env.cr.savepoint():
-                tx = internal(self.transaction_id)
-                self._check_owner()
-                if req:
-                    self._journal()
-                    req._allocation()
-                    note = req.credit_note_id
-                    before = note.amount_residual
-                    require(tx.invoice_ids == note and tx.state == 'done' and not tx.payment_id
-                            and not tx.is_post_processed and tx.amount == -self.amount
-                            and not self.env['account.payment'].sudo().search_count([
-                                ('payment_transaction_id', '=', tx.id)]), 'Check refund payment links.')
-                    tx._post_process_with_lock()
-                    pay = tx.payment_id
-                    require(pay and pay.payment_type == 'outbound' and pay.amount == self.amount
-                            and pay.payment_transaction_id == tx and pay.move_id.state == 'posted'
-                            and pay.journal_id == self.original_id.payment_id.journal_id
-                            and pay.currency_id == self.currency_id and pay.company_id == self.company_id
-                            and pay.partner_id == self.partner_id.commercial_partner_id
-                            and (not note or self.currency_id.is_zero(before - self.amount - note.amount_residual)),
-                            'Check outbound reconciliation.')
-                    req._change('accounting', state='completed' if self.processor_status == 'refunded'
-                                else 'pending_settlement')
-                else:
-                    pay = self.original_id.payment_id
-                    before = self.invoice_id.amount_residual
-                    require(pay and pay == tx.payment_id and pay.move_id.state == 'posted'
-                            and not pay.is_matched and pay.reconciled_invoice_ids == self.invoice_id,
-                            'Review payment before cancellation.')
-                    pay.action_cancel()
-                    tx._set_canceled(extra_allowed_states=('done',))
-                    require(tx.state == 'cancel', 'Native void synchronization failed.')
-                    require(pay.move_id.state == 'cancel' and self.currency_id.is_zero(
-                        before + self.amount - self.invoice_id.amount_residual), 'Review cancellation.')
-                self._change('accounting', accounting_status='completed', payment_id=pay.id,
-                             recovery_required=False, error_summary=False)
-        except Exception:
-            self._change('accounting_failure', accounting_status='exception', recovery_required=True,
-                         error_summary='Review journal, payment and reconciliation. Retry accounting only.')
-            if req:
-                req._change('accounting_failure', state='exception')
-            self._issue(self.kind + '_accounting_failure')
-
+        if result.status == 'refunded' and op.processor_status == 'refunded':
+            op._bind_batch(gateway, gateway.credit_details[result.reference])
+        return result.reason == 'verified' and result.status == op.processor_status
 
 class RefundRequest(models.Model):
     _inherit = REQUEST

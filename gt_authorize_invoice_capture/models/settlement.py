@@ -147,7 +147,9 @@ class Monitoring(models.Model):
         self._change('verified', batch_id=batch.id, settled_at=stamp)
         values = dict(checked_at=now(), coverage='partial')
         try:
-            numbers = {identifier(row['transId']) for row in gateway.pages('getTransactionList', batchId=reference)}
+            numbers = getattr(gateway, 'batch_numbers', {}).get(reference)
+            if numbers is None:
+                numbers = {identifier(row['transId']) for row in gateway.pages('getTransactionList', batchId=reference)}
             if set(batch.operation_ids.mapped('processor_reference')) <= numbers:
                 values.update(coverage='listed', reported_count=len(numbers))
         except Exception:
@@ -191,9 +193,17 @@ class Monitoring(models.Model):
             except (KeyError, TypeError, ValueError, UserError):
                 self._issue('settlement_mismatch')
                 return False
+        if self.external_hold:
+            return False
         self._apply_result(result, verification=True)
-        if status == 'settled' and self.processor_status == status:
+        if status == 'settled' and self.processor_status == status and self.accounting_status != 'completed':
             self._bind_batch(gateway, gateway.detail)
+        if self.accounting_status == 'completed' and (
+                not self.payment_id or self.payment_id.move_id.state != 'posted'
+                or self.payment_id.payment_transaction_id != self.transaction_id
+                or self.payment_id.reconciled_invoice_ids != self.invoice_id):
+            self._change('blocked', accounting_status='exception', recovery_required=True)
+            self._issue('accounting_failure')
         return self.processor_status == status
 
     def action_verify_processor(self):
@@ -208,8 +218,7 @@ class Monitoring(models.Model):
         unknown = self.state == 'unknown'
         success = False
         if self.kind in ('refund', 'void'):
-            super().action_verify_processor()
-            success = self.state == 'succeeded' and self.error_code == 'verified'
+            success = super().action_verify_processor() and self.state == 'succeeded'
             self._observe('refund history' if self.kind == 'refund' else 'detail',
                           self.processor_status if success else 'incomplete',
                           self.processor_reference, self.amount if success else 0)
@@ -222,7 +231,8 @@ class Monitoring(models.Model):
         if success and self.state != 'unknown':
             self._resolve_verified({'unknown_processor_outcome', 'refund_processor_unknown',
                                     'void_processor_unknown', 'processor_reference_missing'})
-            if unknown and self.accounting_status == 'pending':
+            if (unknown or self.env.uid == SUPERUSER_ID) and self.accounting_status == 'pending':
+                self._change('blocked', recovery_required=True)
                 self._issue('accounting_payment_missing')
             if self.processor_status == 'settled' and self.accounting_status == 'completed':
                 try:
@@ -255,3 +265,31 @@ class Monitoring(models.Model):
                     op._change('blocked', last_poll=now(), poll_failures=op.poll_failures + 1)
                     op._issue('merchant_scope_mismatch')
 
+
+    authorized_amount = fields.Monetary(compute='_measures', store=True)
+    pending_capture = fields.Monetary(compute='_measures', store=True)
+    pending_refund = fields.Monetary(compute='_measures', store=True)
+    settled_capture = fields.Monetary(compute='_measures', store=True)
+    settled_refund = fields.Monetary(compute='_measures', store=True)
+    managed_net = fields.Monetary(compute='_measures', store=True)
+    unknown_amount = fields.Monetary(compute='_measures', store=True)
+    posted_amount = fields.Monetary(compute='_measures', store=True)
+    pending_amount = fields.Monetary(compute='_measures', store=True)
+    exception_amount = fields.Monetary(compute='_measures', store=True)
+
+    @api.depends('processor_status', 'state', 'accounting_status', 'amount', 'kind')
+    def _measures(self):
+        for op in self:
+            status = op.processor_status
+            amount = op.amount
+            op.authorized_amount = amount if status == 'authorized' else 0
+            op.pending_capture = amount if status == 'captured_unsettled' else 0
+            op.pending_refund = amount if status == 'refund_pending' else 0
+            op.settled_capture = amount if status == 'settled' else 0
+            op.settled_refund = amount if status == 'refunded' else 0
+            op.managed_net = op.settled_capture - op.settled_refund
+            op.unknown_amount = amount if op.state == 'unknown' else 0
+            signed = -amount if op.kind == 'refund' else amount
+            op.posted_amount = signed if op.accounting_status == 'completed' and status != 'voided' else 0
+            op.pending_amount = amount if op.accounting_status == 'pending' else 0
+            op.exception_amount = amount if op.accounting_status == 'exception' else 0

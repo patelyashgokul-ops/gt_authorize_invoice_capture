@@ -55,7 +55,8 @@ class Accounting(models.Model):
         self.env['account.payment'].check_access('create')
         self.env['account.move'].check_access('write')
         self.env['account.partial.reconcile'].check_access('create')
-        require(self.state == 'succeeded' and self.accounting_status in ('pending', 'exception', 'completed'),
+        require(not self.external_hold and (self.processor_status != 'voided' or self.kind == 'void')
+                and self.state == 'succeeded' and self.accounting_status in ('pending', 'exception', 'completed'),
                 'A confirmed payment, refund or captured void is required.')
         clean(self).sudo().with_company(self.company_id)._account(recheck=True)
 
@@ -147,6 +148,8 @@ class Accounting(models.Model):
         req = self.request_id
         (self.invoice_id | req.credit_note_id)._gt_fence()
         (self.original_id | self).sorted('id').lock_for_update()
+        if self.external_hold or self.processor_status == 'voided' and self.kind != 'void':
+            return
         if self.state != 'succeeded' or (not recheck and self.accounting_status not in ('pending', 'exception')):
             return
         category = 'accounting_configuration_invalid'
@@ -175,7 +178,7 @@ class Accounting(models.Model):
                                 else 'pending_settlement')
                 self._change('accounting', payment_id=pay.id, accounting_status='completed',
                              recovery_required=False, error_summary=False)
-                self._resolve_verified({'accounting_configuration_invalid', 'accounting_period_locked', category})
+                self._resolve_verified({'accounting_configuration_invalid', 'accounting_period_locked', 'accounting_payment_missing', category})
                 self._audit('released')
         except Exception as error:
             if isinstance(error, PeriodLocked):

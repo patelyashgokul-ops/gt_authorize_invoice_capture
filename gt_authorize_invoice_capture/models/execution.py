@@ -49,7 +49,7 @@ class Execution(models.Model):
 
     def _reserved(self):
         return (self.state in ('draft', 'awaiting_approval', 'ready', 'processing', 'unknown')
-                or self.accounting_status in ('pending', 'exception')
+                or self.external_hold or self.accounting_status in ('pending', 'exception')
                 or self.processor_status == 'authorized' and not self._capture_child() and not self._active_void())
 
     def _digest(self):
@@ -59,22 +59,13 @@ class Execution(models.Model):
                   self.token_id.id, self.requested_by.id, self.original_id.id, self.original_reference)
         return hashlib.sha256(repr(values).encode()).hexdigest()
 
-    def _journal(self):
-        journal = self.provider_id.sudo().journal_id
-        lines = journal.inbound_payment_method_line_ids.filtered(
-            lambda line: line.payment_provider_id == self.provider_id)
-        require(journal.active and journal.type == 'bank' and journal.company_id == self.company_id
-                and (not journal.currency_id or journal.currency_id == self.currency_id)
-                and len(lines) == 1 and lines.payment_account_id
-                and lines.payment_account_id != journal.default_account_id,
-                'Configure the USD bank journal and a separate outstanding receipts account.')
-
     def _validate(self):
         actor = clean(self.with_user(self.requested_by))
         require(actor.env.user.active, 'Inactive operator.')
         access(actor, 'operator')
         validate_charge(actor.invoice_id, actor.consent_id, actor.amount, actor)
         actor._journal()
+        require(not (self.original_id or self).external_hold, 'Review external activity.')
         provider = actor.provider_id.sudo()
         require(not provider.with_context(active_test=False).search_count([
             ('id', '!=', provider.id), ('code', '=', 'authorize'), ('is_live', '=', False),
@@ -200,6 +191,10 @@ class Execution(models.Model):
         if self.processor_status in CAPTURED and status not in CAPTURED:
             self._issue('settlement_mismatch')
             return
+        if self.kind == 'authorize' and status in CAPTURED:
+            self._change('blocked', external_hold=True, recovery_required=True, state='unknown')
+            self._issue('external_capture_detected')
+            return
         if status == 'authorized' and self.kind != 'authorize':
             status = 'unknown'
         if self.original_id and status in ('authorized', 'declined'):
@@ -235,57 +230,16 @@ class Execution(models.Model):
             require(status in CAPTURED and number, 'Invalid capture.')
             if tx.state != 'done':
                 tx._set_done()
-            values.update(accounting_status='pending' if not self.payment_id else 'completed')
+            if self.accounting_status == 'not_required':
+                values.update(accounting_status='pending')
+            elif self.accounting_status == 'exception':
+                values.update(recovery_required=True, error_summary=self.error_summary)
         require(tx.state == ('authorized' if status == 'authorized' else 'done'),
                 'Native state conflict.')
         if status in CAPTURED and self.original_id:
             self.original_id._change('synchronized', processor_status='captured_by_child')
         self._change('confirmed', state='succeeded', **values)
         self._audit('synchronized')
-
-    def _account(self):
-        inv = self.invoice_id
-        inv._gt_fence()
-        self.lock_for_update()
-        if self.accounting_status not in ('pending', 'exception'):
-            return
-        try:
-            with self.env.cr.savepoint():
-                self._journal()
-                self._check_owner()
-                tx = internal(self.transaction_id)
-                before = inv.amount_residual
-                require(tx.state == 'done' and tx.invoice_ids == inv and inv.state == 'posted'
-                        and inv.partner_id == self.partner_id and before >= self.amount
-                        and not tx.payment_id and not tx.is_post_processed
-                        and not self.env['account.payment'].sudo().search_count([
-                            ('payment_transaction_id', '=', tx.id)]), 'Check accounting links.')
-                tx._post_process_with_lock()
-                payment = tx.payment_id
-                require(payment and payment.payment_transaction_id == tx and payment.move_id.state == 'posted'
-                        and self.currency_id.is_zero(before - self.amount - inv.amount_residual),
-                        'Reconciliation incomplete.')
-                self._change('accounting', payment_id=payment.id, accounting_status='completed',
-                             recovery_required=False, error_summary=False)
-                self._audit('released')
-        except Exception:
-            self._change('accounting_failure', accounting_status='exception', recovery_required=True,
-                         error_summary='Check journal and reconciliation. Retry accounting only.')
-            self._issue('accounting_failure')
-
-    def action_retry_accounting(self):
-        access(self, 'manager')
-        access(self.invoice_id)
-        clean(self).sudo()._account()
-
-    def action_verify_processor(self):
-        access(self, 'manager')
-        access(self.invoice_id)
-        require(self.state in ('unknown', 'succeeded') and not self._capture_child() and not self.sudo()._active_void()
-                and self.processor_status not in ('settled', 'voided', 'expired'), 'Check the latest operation.')
-        result = Gateway(clean(self).sudo()).verify()
-        self._audit('verified')
-        clean(self).sudo()._apply_result(result, verification=True)
 
     @api.model
     def _cron_dispatch(self):
@@ -296,7 +250,7 @@ class Execution(models.Model):
             return op.with_company(op.company_id)
 
         cutoff = now() - timedelta(minutes=5)
-        candidates = self.search(['|', '|', ('state', '=', 'ready'), ('accounting_status', '=', 'pending'),
+        candidates = self.search(['|', '|', ('state', '=', 'ready'), '&', ('accounting_status', '=', 'pending'), ('recovery_required', '=', False),
                                   '&', ('state', '=', 'processing'), ('submitted_at', '<', cutoff)],
                                  order='id', limit=5)
         for key in candidates.ids:
@@ -306,7 +260,7 @@ class Execution(models.Model):
                     op._audit('stale')
                     op._apply_result(Result(reason='stale'))
                     continue
-                if op.accounting_status == 'pending':
+                if op.accounting_status == 'pending' and not op.recovery_required:
                     op._account()
                     continue
                 attempt = op._claim()

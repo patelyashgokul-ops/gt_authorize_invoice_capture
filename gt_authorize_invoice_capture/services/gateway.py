@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from time import monotonic
 import json
 import re
 
@@ -60,6 +61,7 @@ class Gateway:
                 and p.gt_scope == op.scope == op.token_id.gt_scope and p.company_id == op.company_id
                 and p.available_currency_ids == op.currency_id == op.env.ref('base.USD')
                 and p.authorize_login and p.authorize_transaction_key, 'Check sandbox merchant binding.')
+        self.stop = monotonic() + 35
         self.auth = dict(name=p.authorize_login, transactionKey=p.authorize_transaction_key)
         self.customer = op.token_id.authorize_profile
         self.payment = op.token_id.provider_ref
@@ -105,7 +107,13 @@ class Gateway:
             return Result(reason='transport_or_format')
 
     def _report(self, method, **values):
-        data = self._post(method, **values)
+        if monotonic() >= self.stop or method not in ('getTransactionDetails', 'getTransactionList', 'getTransactionListForCustomer',
+                          'getSettledBatchList', 'getUnsettledTransactionList', 'getBatchStatistics'):
+            raise ValueError()
+        try:
+            data = self._post(method, **values)
+        except (requests.Timeout, TimeoutError):
+            data = self._post(method, **values)
         if data['messages']['resultCode'] != 'Ok' or data.get('refId', self.ref) != self.ref:
             raise ValueError()
         return data
@@ -115,11 +123,7 @@ class Gateway:
         matches = set()
 
         def collect(method, **values):
-            data = self._report(method, **values, paging=dict(limit=100, offset=1))
-            rows = data.get('transactions') or []
-            if len(rows) != int(data['totalNumInResultSet']) or len(rows) >= 100:
-                raise ValueError()
-            for row in rows:
+            for row in self.pages(method, **values):
                 if row.get('invoiceNumber') == self.order:
                     matches.add(identifier(row['transId']))
 
@@ -143,6 +147,8 @@ class Gateway:
                 return Result(reason='no_unique_match')
             tx = self._report('getTransactionDetails', transId=number)['transaction']
             self.detail = tx
+            if tx['transactionStatus'] == 'settlementError':
+                return Result(reason='settlement_error')
             status = STATUSES[tx['transactionStatus']]
             profile = tx.get('profile') or {}
             types = {TYPES[self.kind]}
@@ -167,8 +173,8 @@ class Gateway:
         except Exception:
             return Result(reason='report_incomplete')
 
-    def settlement(self):
-        batch = self.detail['batch']
+    def settlement(self, detail=None):
+        batch = (detail or self.detail)['batch']
         if batch['settlementState'] != 'settledSuccessfully':
             raise ValueError()
         stamp = datetime.fromisoformat(batch['settlementTimeUTC'].replace('Z', '+00:00'))
@@ -185,26 +191,6 @@ class Gateway:
                 raise ValueError()
             return self._report(method, **args)
 
-        def pages(method, **args):
-            ids = set()
-            total = None
-            for page in range(1, 11):
-                data = report(method, **args, paging=dict(limit=100, offset=page))
-                count = int(data['totalNumInResultSet'])
-                rows = data.get('transactions') or []
-                if total not in (None, count) or len(rows) != min(100, count - len(ids)):
-                    raise ValueError()
-                total = count
-                for row in rows:
-                    key = identifier(row['transId'])
-                    if not key or key in ids:
-                        raise ValueError()
-                    ids.add(key)
-                    yield row
-                if len(ids) == count:
-                    return
-            raise ValueError()
-
         def rows():
             cursor = start - timedelta(seconds=1)
             while cursor < end:
@@ -213,10 +199,17 @@ class Gateway:
                                  firstSettlementDate=cursor.strftime('%Y-%m-%dT%H:%M:%SZ'),
                                  lastSettlementDate=stop.strftime('%Y-%m-%dT%H:%M:%SZ'))
                 for batch in batches.get('batchList') or []:
-                    yield from pages('getTransactionList', batchId=batch['batchId'])
+                    key = identifier(batch['batchId'])
+                    if not key:
+                        raise ValueError()
+                    records = list(self.pages('getTransactionList', report, batchId=key))
+                    self.batch_numbers[key] = {identifier(row['transId']) for row in records}
+                    yield from records
                 cursor = stop
-            yield from pages('getUnsettledTransactionList')
+            yield from self.pages('getUnsettledTransactionList', report)
 
+        self.batch_numbers = {}
+        self.credit_details = {}
         credits = {}
         seen = set()
         for row in rows():
@@ -244,7 +237,40 @@ class Gateway:
             if (not value or not value.is_finite() or value != value.quantize(Decimal('.01'))
                     or str(tx['responseCode']) != '1' or tx.get('currencyCode', 'USD') != 'USD'):
                 raise ValueError()
+            self.credit_details[number] = tx
             credits[number] = (float(value), status, (tx.get('order') or {}).get('invoiceNumber'))
         if self.number not in seen:
             raise ValueError()
         return credits
+
+    def pages(self, method, report=None, **args):
+        report = report or self._report
+        ids = set()
+        total = None
+        for page in range(1, 11):
+            data = report(method, **args, paging=dict(limit=100, offset=page))
+            count = int(data['totalNumInResultSet'])
+            if count < 0 or method == 'getUnsettledTransactionList' and count >= 1000:
+                raise ValueError()
+            rows = data.get('transactions') or []
+            if total not in (None, count) or len(rows) != min(100, count - len(ids)):
+                raise ValueError()
+            total = count
+            for row in rows:
+                key = identifier(row['transId'])
+                if not key or key in ids:
+                    raise ValueError()
+                ids.add(key)
+                yield row
+            if len(ids) == count:
+                return
+        raise ValueError()
+
+
+    def statistics(self, batch):
+        if not identifier(batch):
+            raise ValueError()
+        data = self._report('getBatchStatistics', batchId=batch)['batch']
+        if identifier(data['batchId']) != str(batch):
+            raise ValueError()
+        return data['statistics']

@@ -105,9 +105,8 @@
           <button name="action_verify_processor" type="object" string="Verify Refund Status" groups="gt_authorize_invoice_capture.manager" invisible="kind != 'refund' or (state != 'unknown' and processor_status != 'refund_pending')"/>
           <button name="action_verify_processor" type="object" string="Verify Void Status" groups="gt_authorize_invoice_capture.manager" invisible="kind != 'void' or state != 'unknown'"/>
           <button name="action_capture_authorized" type="object" string="Capture Authorized Payment" groups="gt_authorize_invoice_capture.manager" confirm="Collect the full authorized amount in sandbox?" invisible="kind != 'authorize' or processor_status != 'authorized' or capture_link or void_pending"/>
-          <button name="action_verify_processor" type="object" string="Verify Processor Status" groups="gt_authorize_invoice_capture.manager" invisible="kind in ['void','refund'] or state not in ['unknown','succeeded'] or capture_link or processor_status in ['settled','voided','expired']"/>
-          <button name="action_retry_accounting" type="object" string="Retry Accounting" groups="gt_authorize_invoice_capture.accountant" invisible="kind not in ['refund','void'] or accounting_status != 'exception'"/>
-          <button name="action_retry_accounting" type="object" string="Retry Collection Accounting" groups="gt_authorize_invoice_capture.manager" invisible="kind in ['refund','void'] or accounting_status != 'exception'"/>
+          <button name="action_verify_processor" type="object" string="Verify Processor Status" groups="gt_authorize_invoice_capture.manager" invisible="kind in ['void','refund'] or state not in ['unknown','succeeded'] or capture_link or processor_status in ['voided','expired']"/>
+          <button name="action_retry_accounting" type="object" string="Recover Accounting" groups="gt_authorize_invoice_capture.accountant" invisible="accounting_status == 'not_required' or processor_status == 'voided' and kind != 'void'"/>
           <field name="capture_link" invisible="1"/>
           <field name="void_pending" invisible="1"/>
           <field name="can_request" invisible="1"/>
@@ -148,7 +147,17 @@
             <field name="merchant_ref" readonly="1"/><field name="attempt" readonly="1"/>
             <field name="authorized_at" readonly="1"/><field name="expires_at" readonly="1"/>
           </group>
+          <group string="Processor settlement" col="4">
+            <field name="batch_id" readonly="1"/><field name="settled_at" readonly="1"/>
+            <field name="last_poll" readonly="1"/><field name="poll_failures" readonly="1"/>
+          </group>
+          <group string="Native accounting" col="4">
+            <field name="journal_entry_id"/><field name="bank_line_ids" widget="many2many_tags"/>
+          </group>
+          <separator string="Recovery and evidence"/>
+          <field name="external_hold" readonly="1"/>
           <field name="exception_ids" readonly="1"/>
+          <field name="verification_ids" readonly="1"/>
         <group string="Reversals" invisible="kind in ['refund','void']" col="4">
             <field name="settled_at"/><field name="deadline"/><field name="balance_verified"/>
             <field name="confirmed_refunds"/><field name="reserved_refunds"/><field name="available_refund"/>
@@ -175,7 +184,12 @@
         <field name="partner_id"/>
         <field name="company_id"/>
         <field name="state"/>
-      <filter name="awaiting_capture" string="Awaiting Capture" domain="[('processor_status','=','authorized'),('child_ids','=',False)]"/>
+        <field name="provider_id"/><field name="scope"/><field name="environment"/>
+        <field name="kind"/><field name="processor_status"/><field name="accounting_status"/>
+        <field name="batch_id"/><field name="exception_ids" filter_domain="[('exception_ids.category','ilike',self)]"/>
+        <filter name="requested" string="Requested" date="requested_at"/>
+        <filter name="settlement_date" string="Settlement date" date="settled_at"/>
+      <filter name="awaiting_capture"  string="Awaiting Capture" domain="[('processor_status','=','authorized'),('child_ids','=',False)]"/>
         <filter name="captured" string="Captured" domain="[('processor_status','in',['captured_unsettled','settled'])]"/>
         <filter name="authorized"  string="Authorized" domain="[('processor_status','=','authorized')]"/>
         <filter name="captured_unsettled" string="Awaiting Settlement" domain="[('processor_status','=','captured_unsettled')]"/>
@@ -290,6 +304,10 @@
     <field name="arch" type="xml">
       <form edit="0" create="0" delete="0" duplicate="0">
         <header>
+          <button name="action_acknowledge" string="Acknowledge" type="object" groups="gt_authorize_invoice_capture.accountant" invisible="state != 'open'"/>
+          <button name="action_verify" string="Verify Processor Status" type="object" groups="gt_authorize_invoice_capture.manager" invisible="state == 'resolved'"/>
+          <button name="action_recover" string="Recover Accounting" type="object" groups="gt_authorize_invoice_capture.accountant" invisible="state == 'resolved' or category not in ['accounting_failure','refund_accounting_failure','void_accounting_failure','accounting_configuration_invalid','accounting_period_locked','accounting_payment_missing']"/>
+
 
           <field name="state" widget="statusbar" readonly="1"/>
         </header>
@@ -305,7 +323,10 @@
           <field name="create_date" readonly="1"/>
           <field name="last_checked" readonly="1"/>
           <field name="error_summary" readonly="1"/>
-          <field name="resolution_note" readonly="1"/>
+          <field name="occurrences"/><field name="partner_id"/><field name="provider_id"/>
+          <field name="scope"/><field name="environment"/><field name="currency_id"/><field name="amount"/>
+          <field name="transaction_id"/><field name="payment_id"/><field name="credit_note_id"/><field name="batch_id"/>
+          <field name="resolution_note"  readonly="1"/>
           <field name="resolved_by" readonly="1"/>
           <field name="resolved_at" readonly="1"/>
           </group>

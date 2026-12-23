@@ -101,7 +101,7 @@ class CaptureCase(AccountTestInvoicingCommon):
                     transactionType='authOnlyTransaction' if kind == 'authorize' else 'authCaptureTransaction',
                     responseCode=1, authAmount=50, settleAmount=50, order=dict(invoiceNumber=op.merchant_ref),
                     profile=dict(customerProfileId='56789', customerPaymentProfileId='12345'),
-                    batch=dict(settlementState='settledSuccessfully', settlementTimeUTC=self.stamp.isoformat()+'Z'))
+                    batch=dict(batchId='1', settlementState='settledSuccessfully', settlementTimeUTC=self.stamp.isoformat()+'Z'))
             elif method == 'getSettledBatchList':
                 data['batchList'] = [dict(batchId='1')]
             elif method in ('getTransactionList', 'getUnsettledTransactionList'):

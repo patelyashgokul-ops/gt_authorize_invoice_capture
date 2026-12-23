@@ -273,7 +273,10 @@ class ExceptionRecord(models.Model):
         'refund_balance_mismatch merchant_scope_mismatch refund_amount_exceeded refund_window_expired '
         'original_transaction_unverified refund_processor_unknown void_processor_unknown settlement_changed '
         'refund_approval_invalid refund_profile_unavailable credit_note_allocation_conflict '
-        'refund_accounting_failure void_accounting_failure external_refund_discrepancy'), required=True)
+        'refund_accounting_failure void_accounting_failure external_refund_discrepancy '
+        'processor_reference_missing reporting_coverage_incomplete settlement_failed settlement_status_unknown '
+        'accounting_configuration_invalid accounting_period_locked accounting_payment_missing '
+        'external_void_detected external_capture_detected external_refund_detected'), required=True)
     severity = fields.Selection(choices('warning critical'), required=True)
     responsible_id = link('res.users', False)
     last_checked = fields.Datetime()
@@ -291,13 +294,23 @@ class ExceptionRecord(models.Model):
         existing = self.sudo().search([('operation_id', '=', operation.id), ('category', '=', category),
                                        ('state', '!=', 'resolved')], limit=1)
         if existing:
+            existing._update_review(last_checked=fields.Datetime.now(), occurrences=existing.occurrences + 1)
             return existing
-        return super(Protected, clean(self).sudo()).create({
+        users = self.env.ref('gt_authorize_invoice_capture.manager').sudo().all_user_ids
+        eligible = users.filtered(lambda u: u.active and not u.share and operation.company_id in u.company_ids)
+        owner = (operation.requested_by & eligible) or eligible[:1]
+        issue = super(Protected, clean(self).sudo()).create({
             'name': 'EX-' + uuid4().hex, 'company_id': operation.company_id.id,
             'operation_id': operation.id, 'invoice_id': operation.invoice_id.id,
-            'category': category, 'severity': 'critical', 'responsible_id': operation.requested_by.id,
+            'category': category, 'severity': 'critical', 'responsible_id': owner.id, 'occurrences': 1,
             'last_checked': fields.Datetime.now(), 'error_summary': category.replace('_', ' ') + '. Check processor and ledger before retrying.',
         })
+
+        if owner:
+            activity = operation.invoice_id.sudo().activity_schedule(
+                'mail.mail_activity_data_todo', user_id=owner.id, summary='Review payment exception ' + issue.name)
+            issue._update_review(activity_id=activity.id)
+        return issue
 
 
 class Audit(models.Model):
@@ -308,7 +321,7 @@ class Audit(models.Model):
 
     actor_id = link('res.users')
     event_at = fields.Datetime(default=fields.Datetime.now)
-    event = fields.Selection(choices('created activated revoked validated cancelled configuration '
+    event = fields.Selection(choices('resolved reviewed created activated revoked validated cancelled configuration '
                                      'approval_requested approved policy_approved rejected reserved claimed confirmed declined held unknown verified synchronized accounting accounting_failure released blocked stale duplicate capture_request authorization_request void_request refund_request invalidated allocated'), required=True)
     previous_state = fields.Char()
     new_state = fields.Char()
