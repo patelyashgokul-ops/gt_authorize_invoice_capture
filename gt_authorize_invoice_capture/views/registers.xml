@@ -114,7 +114,7 @@
           <field name="state" widget="statusbar" readonly="1"/>
         </header>
         <sheet>
-          <group col="4">
+          <group string="Financial intent" col="4">
           <field name="invoice_id" readonly="id != False"/>
           <field name="consent_id" readonly="id != False"/>
           <field name="kind" readonly="id != False"/>
@@ -122,6 +122,8 @@
           <field name="name" readonly="1"/>
           <field name="partner_id" readonly="1"/>
           <field name="currency_id" readonly="1" invisible="1"/>
+          </group>
+          <group string="Processor result" col="4">
           <field name="processor_status" readonly="1"/>
           <field name="accounting_status" readonly="1"/>
           <field name="company_id" readonly="1"/>
@@ -152,14 +154,14 @@
             <field name="last_poll" readonly="1"/><field name="last_success" readonly="1"/><field name="poll_failures" readonly="1"/>
           </group>
           <group string="Native accounting" col="4">
-            <field name="journal_entry_id"/><field name="bank_line_ids" widget="many2many_tags"/>
+            <field name="journal_entry_id"/><field name="accounting_date"/><field name="receivable_matched" invisible="not payment_id"/><field name="refund_note_id" invisible="kind != 'refund'"/><field name="bank_line_ids" widget="many2many_tags"/>
           </group>
           <separator string="Recovery and evidence"/>
           <field name="external_hold" readonly="1"/>
           <field name="exception_ids" readonly="1"/>
           <field name="verification_ids" readonly="1"/>
         <group string="Reversals" invisible="kind in ['refund','void']" col="4">
-            <field name="settled_at"/><field name="deadline"/><field name="balance_verified"/>
+            <field name="deadline"/><field name="balance_verified"/>
             <field name="confirmed_refunds"/><field name="reserved_refunds"/><field name="available_refund"/>
             <button name="action_open_related" string="Open Related Refunds" type="object" invisible="not refund_count"/>
             <field name="refund_count"/>

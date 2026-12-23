@@ -13,6 +13,9 @@ class PeriodLocked(ValidationError):
 class Accounting(models.Model):
     _inherit = 'gt.authorize.operation'
 
+    refund_note_id = fields.Many2one(related='request_id.credit_note_id', compute_sudo=False)
+    receivable_matched = fields.Boolean(related='payment_id.is_reconciled', compute_sudo=False)
+    accounting_date = fields.Date(related='payment_id.date', compute_sudo=False)
     journal_entry_id = fields.Many2one(related='payment_id.move_id', compute_sudo=False)
     bank_line_ids = fields.Many2many(related='payment_id.reconciled_statement_line_ids', compute_sudo=False)
 

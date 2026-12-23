@@ -81,7 +81,7 @@ sandbox verification. No production execution or live verification.
 ## Financial controls
 
 **Processor Settlements** shows verified batch identities and managed USD
-captures less refunds. A listed batch may include other merchant transactions.
+captures less refunds. A listed batch may include other merchant transactions. When matching statistics are available, merchant-wide charges and refunds appear separately.
 Incomplete coverage requires review. **Financial Reconciliation** shows
 sandbox operations, outstanding authorizations, pending amounts and settled
 flow. A batch total excludes fees and does not establish a bank deposit.
