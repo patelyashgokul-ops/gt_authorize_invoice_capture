@@ -1,0 +1,108 @@
+<odoo>
+  <record id="observations" model="ir.ui.view">
+    <field name="name">gt.authorize.verification.event.list</field>
+    <field name="model">gt.authorize.verification.event</field>
+    <field name="arch" type="xml">
+      <list create="0" edit="0" delete="0">
+        <field name="observed_at"/><field name="source"/><field name="status"/>
+        <field name="reference"/><field name="original_reference"/>
+        <field name="amount"/><field name="currency_id"/><field name="actor_id"/>
+      </list>
+    </field>
+  </record>
+  <record id="batch_list" model="ir.ui.view">
+    <field name="name">gt.authorize.settlement.batch.list</field>
+    <field name="model">gt.authorize.settlement.batch</field>
+    <field name="arch" type="xml">
+      <list create="0" edit="0" delete="0" decoration-warning="coverage == 'partial'">
+        <field name="batch_ref"/><field name="provider_id"/><field name="company_id"/>
+        <field name="environment"/><field name="settled_at"/><field name="currency_id"/>
+        <field name="captures"/><field name="refunds"/><field name="net" string="Managed net"/>
+        <field name="coverage"/><field name="issue_count"/><field name="checked_at"/>
+      </list>
+    </field>
+  </record>
+  <record id="batch_form" model="ir.ui.view">
+    <field name="name">gt.authorize.settlement.batch.form</field>
+    <field name="model">gt.authorize.settlement.batch</field>
+    <field name="arch" type="xml">
+      <form create="0" edit="0" delete="0" duplicate="0">
+        <sheet>
+          <group string="Processor settlement" col="4">
+            <field name="batch_ref"/><field name="provider_id"/><field name="company_id"/>
+            <field name="scope"/><field name="environment"/><field name="settled_at"/>
+            <field name="coverage"/><field name="checked_at"/>
+          </group>
+          <group string="Managed transactions before fees" col="4">
+            <field name="currency_id"/><field name="captures"/><field name="refunds"/><field name="net"/>
+            <field name="managed_count"/><field name="issue_count"/>
+            <field name="reported_count" string="Merchant transactions" invisible="coverage != 'listed'"/>
+            <field name="unmatched" invisible="coverage != 'listed'"/>
+          </group>
+          <notebook>
+            <page string="Operations"><field name="operation_ids"/></page>
+            <page string="Verification"><field name="event_ids"/></page>
+          </notebook>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="batch_search" model="ir.ui.view">
+    <field name="name">gt.authorize.settlement.batch.search</field>
+    <field name="model">gt.authorize.settlement.batch</field>
+    <field name="arch" type="xml">
+      <search>
+        <field name="batch_ref"/><field name="scope"/><field name="company_id"/><field name="provider_id"/>
+        <filter name="settled" string="Settled" domain="[('settled_at','!=',False)]"/>
+        <filter name="partial" string="Incomplete" domain="[('coverage','=','partial')]"/>
+        <filter name="issues" string="Open exceptions" domain="[('operation_ids.exception_ids.state','in',['open','under_review'])]"/>
+        <filter name="ledger" string="Accounting discrepancy" domain="[('operation_ids.accounting_status','=','exception')]"/>
+        <separator/>
+        <filter name="test" string="Sandbox" domain="[('environment','=','sandbox')]"/>
+        <filter name="live" string="Production" domain="[('environment','=','production')]"/>
+      </search>
+    </field>
+  </record>
+  <record id="batch_action" model="ir.actions.act_window">
+    <field name="name">Processor Settlements</field>
+    <field name="res_model">gt.authorize.settlement.batch</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="batch_menu" parent="root" action="batch_action" sequence="40"/>
+  <record id="reconciliation_list" model="ir.ui.view">
+    <field name="name">gt.authorize.operation.reconciliation</field>
+    <field name="model">gt.authorize.operation</field>
+    <field name="priority">90</field>
+    <field name="arch" type="xml">
+      <list create="0" edit="0" delete="0">
+        <field name="invoice_id"/><field name="provider_id"/><field name="company_id"/>
+        <field name="kind"/><field name="processor_status"/><field name="accounting_status"/>
+        <field name="batch_id"/><field name="authorized_amount" sum="Open authorizations"/>
+        <field name="pending_capture" sum="Unsettled receipts"/><field name="pending_refund" sum="Unsettled credits"/>
+        <field name="settled_capture" sum="Settled receipts"/><field name="settled_refund" sum="Settled credits"/>
+        <field name="managed_net" sum="Managed net"/><field name="unknown_amount" sum="Unresolved"/>
+        <field name="posted_amount" sum="Accounted"/><field name="pending_amount" sum="Awaiting posting"/>
+        <field name="exception_amount" sum="Accounting exceptions"/>
+      </list>
+    </field>
+  </record>
+  <record id="reconciliation_action" model="ir.actions.act_window">
+    <field name="name">Financial Reconciliation · Sandbox USD</field>
+    <field name="res_model">gt.authorize.operation</field>
+    <field name="view_mode">list,form</field>
+    <field name="view_id" ref="reconciliation_list"/>
+    <field name="domain" eval="[('environment','=','sandbox'), ('currency_id','=',ref('base.USD'))]"/>
+  </record>
+  <menuitem id="reconciliation_menu" parent="root" action="reconciliation_action" sequence="41"/>
+  <data noupdate="1">
+    <record id="cron_reporting" model="ir.cron">
+      <field name="name">Authorize.Net sandbox verification</field>
+      <field name="model_id" ref="model_gt_authorize_operation"/>
+      <field name="state">code</field>
+      <field name="code">model._cron_verify()</field>
+      <field name="interval_number">30</field>
+      <field name="interval_type">minutes</field>
+      <field name="active" eval="False"/>
+    </record>
+  </data>
+</odoo>
