@@ -1,0 +1,257 @@
+from uuid import uuid4
+
+from odoo import api, fields, models, SUPERUSER_ID
+from odoo.exceptions import UserError
+
+from .records import Protected, clean, link
+from ..services.gateway import Gateway, Result, identifier
+from ..services.validation import access, require, PREFIX
+
+now = fields.Datetime.now
+OP = 'gt.authorize.operation'
+BATCH = 'gt.authorize.settlement.batch'
+EVENT = 'gt.authorize.verification.event'
+
+
+class Batch(models.Model):
+    _name = BATCH
+    _inherit = 'gt.authorize.protected'
+    _description = 'Verified processor settlement'
+    _order = 'settled_at desc'
+
+    provider_id = link('payment.provider')
+    scope = fields.Char(required=True)
+    environment = fields.Char(required=True)
+    batch_ref = fields.Char(required=True)
+    settled_at = fields.Datetime(required=True)
+    checked_at = fields.Datetime()
+    currency_id = link('res.currency')
+    operation_ids = fields.One2many(OP, 'batch_id')
+    event_ids = fields.One2many(EVENT, 'batch_id')
+    captures = fields.Monetary(compute='_totals')
+    refunds = fields.Monetary(compute='_totals')
+    net = fields.Monetary(compute='_totals')
+    managed_count = fields.Integer(compute='_totals')
+    unmatched = fields.Integer(compute='_totals')
+    issue_count = fields.Integer(compute='_totals')
+    reported_count = fields.Integer()
+    coverage = fields.Selection([('partial', 'Incomplete'), ('listed', 'Batch list checked')])
+    _identity = models.Constraint('UNIQUE(scope, environment, batch_ref)', 'Batch already tracked.')
+
+    @api.depends('operation_ids.processor_status', 'operation_ids.exception_ids.state', 'reported_count')
+    def _totals(self):
+        for batch in self:
+            ops = batch.operation_ids
+            batch.captures = sum(ops.filtered(lambda o: o.processor_status == 'settled').mapped('amount'))
+            batch.refunds = sum(ops.filtered(lambda o: o.processor_status == 'refunded').mapped('amount'))
+            batch.net = batch.captures - batch.refunds
+            batch.managed_count = len(ops)
+            batch.unmatched = max(0, batch.reported_count - len(ops))
+            batch.issue_count = len(ops.exception_ids.filtered(lambda e: e.state != 'resolved'))
+
+
+class Observation(models.Model):
+    _name = EVENT
+    _inherit = 'gt.authorize.protected'
+    _description = 'Processor verification evidence'
+    _order = 'id desc'
+
+    operation_id = link(OP, index=True)
+    scope = fields.Char(related='operation_id.scope')
+    environment = fields.Selection(related='operation_id.environment')
+    actor_id = link('res.users')
+    observed_at = fields.Datetime(required=True)
+    source = fields.Char(required=True)
+    status = fields.Char(required=True)
+    reference = fields.Char()
+    original_reference = fields.Char()
+    currency_id = fields.Many2one(related='operation_id.currency_id')
+    amount = fields.Monetary()
+    batch_id = link(BATCH, False, index=True)
+
+
+class Review(models.Model):
+    _inherit = 'gt.authorize.exception'
+
+    occurrences = fields.Integer(default=1)
+    activity_id = fields.Many2one('mail.activity', ondelete='set null')
+    partner_id = fields.Many2one(related='operation_id.partner_id')
+    provider_id = fields.Many2one(related='operation_id.provider_id')
+    scope = fields.Char(related='operation_id.scope')
+    environment = fields.Selection(related='operation_id.environment')
+    payment_id = fields.Many2one(related='operation_id.payment_id')
+    transaction_id = fields.Many2one(related='operation_id.transaction_id')
+    batch_id = fields.Many2one(related='operation_id.batch_id')
+    credit_note_id = fields.Many2one(related='operation_id.request_id.credit_note_id')
+    currency_id = fields.Many2one(related='operation_id.currency_id')
+    amount = fields.Monetary(related='operation_id.amount')
+    _active_problem = models.UniqueIndex("(operation_id, category) WHERE state != 'resolved'",
+                                         'Issue is already open.')
+
+    def _update_review(self, **values):
+        super(Protected, clean(self).sudo()).write(values)
+
+    def action_acknowledge(self):
+        self._guard('accountant', ['open'])
+        self._update_review(state='under_review', responsible_id=self.env.uid)
+        self.operation_id._audit('reviewed')
+
+    def action_verify(self):
+        access(self, 'manager')
+        return self.operation_id.action_verify_processor()
+
+    def action_recover(self):
+        access(self, 'accountant')
+        return self.operation_id.action_retry_accounting()
+
+
+class Monitoring(models.Model):
+    _inherit = OP
+
+    batch_id = link(BATCH, False, index=True)
+    verification_ids = fields.One2many(EVENT, 'operation_id')
+    last_poll = fields.Datetime(index=True)
+    poll_failures = fields.Integer()
+    external_hold = fields.Boolean()
+
+    def _observe(self, source, status, reference='', amount=0, batch=None):
+        super(Protected, clean(self.env[EVENT]).sudo()).create(dict(
+            name='OBS-' + uuid4().hex, company_id=self.company_id.id, operation_id=self.id,
+            actor_id=self.env.uid, observed_at=now(), source=source, status=status,
+            reference=identifier(reference), amount=amount, batch_id=batch.id if batch else False,
+            original_reference=self.original_reference or self.processor_reference))
+
+    def _resolve_verified(self, categories):
+        for issue in self.sudo().exception_ids.filtered(lambda i: i.state != 'resolved' and i.category in categories):
+            issue.lock_for_update()
+            if issue.activity_id:
+                issue.activity_id.unlink()
+            issue._update_review(state='resolved', resolved_at=now(), resolved_by=self.env.uid,
+                                 resolution_note='Verified ' + self.processor_status + ' / ' + self.accounting_status)
+            self._audit('resolved')
+
+    def _batch(self, gateway, reference, stamp):
+        require(identifier(reference) and stamp <= now() and (not self.settled_at or self.settled_at == stamp),
+                'Check settlement identity and timestamp.')
+        self.env.cr.execute('UPDATE payment_provider SET write_date=write_date WHERE id=%s', [self.provider_id.id])
+        batches = self.env[BATCH].sudo()
+        batch = batches.search([('scope', '=', self.scope), ('environment', '=', self.environment),
+                                ('batch_ref', '=', reference)])
+        if not batch:
+            batch = super(Protected, clean(batches)).create(dict(
+                name=self.scope + '/' + self.environment + '/' + reference, company_id=self.company_id.id,
+                provider_id=self.provider_id.id, scope=self.scope, environment=self.environment,
+                batch_ref=reference, settled_at=stamp, currency_id=self.currency_id.id))
+        require(batch.settled_at == stamp and batch.company_id == self.company_id
+                and (not self.batch_id or batch == self.batch_id), 'Settlement conflict.')
+        self._change('verified', batch_id=batch.id, settled_at=stamp)
+        values = dict(checked_at=now(), coverage='partial')
+        try:
+            numbers = {identifier(row['transId']) for row in gateway.pages('getTransactionList', batchId=reference)}
+            if set(batch.operation_ids.mapped('processor_reference')) <= numbers:
+                values.update(coverage='listed', reported_count=len(numbers))
+        except Exception:
+            pass
+        super(Protected, batch).write(values)
+        self._observe('batch', values['coverage'], self.processor_reference, self.amount, batch)
+        if values['coverage'] == 'partial':
+            self._issue('reporting_coverage_incomplete')
+
+    def _bind_batch(self, gateway, detail):
+        try:
+            reference = identifier(detail['batch']['batchId'])
+            stamp = gateway.settlement(detail).replace(tzinfo=None)
+            self._batch(gateway, reference, stamp)
+        except (KeyError, TypeError, ValueError, UserError):
+            self._issue('settlement_status_unknown')
+
+    def _verify_charge(self):
+        self._check_owner()
+        gateway = Gateway(self)
+        result = gateway.verify()
+        status = result.status
+        self._observe('detail', status if status != 'unknown' else result.reason,
+                      result.reference, self.amount if result.reference else 0)
+        if status == 'unknown':
+            self._issue({'settlement_error': 'settlement_failed', 'detail_mismatch': 'settlement_mismatch',
+                         'no_unique_match': 'processor_reference_missing'}.get(
+                             result.reason, 'reporting_coverage_incomplete'))
+            return False
+        if (self.kind == 'authorize' and status in ('settled', 'captured_unsettled')
+                or status == 'voided' and self.processor_status in ('authorized', 'captured_unsettled', 'settled')):
+            self._change('blocked', external_hold=True, recovery_required=True, balance_verified=False)
+            self._issue('external_void_detected' if status == 'voided' else 'external_capture_detected')
+            return False
+        if self.processor_status == 'settled' and status != 'settled':
+            self._issue('settlement_mismatch')
+            return False
+        if status == 'settled' and self.settled_at:
+            try:
+                require(gateway.settlement().replace(tzinfo=None) == self.settled_at, 'Settlement changed.')
+            except (KeyError, TypeError, ValueError, UserError):
+                self._issue('settlement_mismatch')
+                return False
+        self._apply_result(result, verification=True)
+        if status == 'settled' and self.processor_status == status:
+            self._bind_batch(gateway, gateway.detail)
+        return self.processor_status == status
+
+    def action_verify_processor(self):
+        access(self, 'manager')
+        access(self.invoice_id)
+        return clean(self).sudo()._poll()
+
+    def _poll(self):
+        self.invoice_id._gt_fence()
+        (self.original_id | self).sorted('id').lock_for_update()
+        self.provider_id.lock_for_update()
+        unknown = self.state == 'unknown'
+        success = False
+        if self.kind in ('refund', 'void'):
+            super().action_verify_processor()
+            success = self.state == 'succeeded' and self.error_code == 'verified'
+            self._observe('refund history' if self.kind == 'refund' else 'detail',
+                          self.processor_status if success else 'incomplete',
+                          self.processor_reference, self.amount if success else 0)
+        else:
+            require((unknown or self.state == 'succeeded') and not self._capture_child()
+                    and not self._active_void() and self.processor_status not in ('voided', 'expired'),
+                    'Check latest operation.')
+            self._audit('verified')
+            success = self._verify_charge()
+        if success and self.state != 'unknown':
+            self._resolve_verified({'unknown_processor_outcome', 'refund_processor_unknown',
+                                    'void_processor_unknown', 'processor_reference_missing'})
+            if unknown and self.accounting_status == 'pending':
+                self._issue('accounting_payment_missing')
+            if self.processor_status == 'settled' and self.accounting_status == 'completed':
+                try:
+                    self._evidence()
+                except UserError:
+                    self._change('blocked', balance_verified=False)
+                    self._issue('reporting_coverage_incomplete')
+                    success = False
+        self._change('verified', last_poll=now(), poll_failures=0 if success else self.poll_failures + 1)
+
+    @api.model
+    def _cron_verify(self):
+        # One operation per transaction. Failed scans never advance a merchant cursor.
+        self.env.cr.execute("""SELECT id FROM gt_authorize_operation
+            WHERE state='unknown' OR (state='succeeded' AND processor_status IN
+            ('authorized','captured_unsettled','refund_pending','settled')
+            AND (processor_status != 'settled' OR settled_at IS NULL OR settled_at > NOW()-interval '180 days'))
+            ORDER BY last_poll NULLS FIRST, (state='unknown') DESC, id LIMIT 4""")
+        for key, in self.env.cr.fetchall():
+            with self.env.registry.cursor() as cr:
+                cr.execute("SELECT pg_try_advisory_xact_lock(154, %s)", [key])
+                if not cr.fetchone()[0]:
+                    continue
+                op = api.Environment(cr, SUPERUSER_ID, {})[OP].browse(key)
+                op = op.with_company(op.company_id)
+                try:
+                    with cr.savepoint():
+                        op._poll()
+                except UserError:
+                    op._change('blocked', last_poll=now(), poll_failures=op.poll_failures + 1)
+                    op._issue('merchant_scope_mismatch')
+
