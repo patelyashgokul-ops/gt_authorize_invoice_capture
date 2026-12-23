@@ -495,3 +495,27 @@ class TestFinancialEdges(CaptureCase):
         self.assertEqual(auth.posted_amount, 0)
         self.assertEqual(child.posted_amount, 50)
         self.assertFalse(self.calls)
+
+    def test_shared_credit_note(self):
+        op = self.settled()
+        note = self.invoice._reverse_moves()
+        note.invoice_line_ids.price_unit = 50
+        note.action_post()
+        self.assertEqual(note.amount_residual, 50)
+        for value, residual in ((20, 30), (30, 0)):
+            req = self.refunds.with_user(self.operator).create(dict(original_id=op.id,
+                credit_note_id=note.id, reason='returned_goods', amount=value))
+            req.action_submit()
+            req = req.with_user(self.manager)
+            req.action_approve()
+            req.action_execute()
+            child = req.operation_id.sudo()
+            self.assertTrue(child._claim())
+            child._apply_result(child._prepare_dispatch().submit())
+            child._account()
+            self.assertEqual(child.payment_id.payment_type, 'outbound')
+            self.assertEqual(child.transaction_id.invoice_ids, note)
+            self.assertEqual(note.amount_residual, residual)
+            self.assertEqual(op.available_refund, residual)
+        self.assertEqual(len(op.requests.operation_id.payment_id), 2)
+        self.assertEqual(len(self.calls), 2)
