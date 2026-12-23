@@ -195,7 +195,7 @@ class Gateway:
             cursor = start - timedelta(seconds=1)
             while cursor < end:
                 stop = min(end, cursor + timedelta(days=30))
-                batches = report('getSettledBatchList',
+                batches = report('getSettledBatchList', includeStatistics=True,
                                  firstSettlementDate=cursor.strftime('%Y-%m-%dT%H:%M:%SZ'),
                                  lastSettlementDate=stop.strftime('%Y-%m-%dT%H:%M:%SZ'))
                 for batch in batches.get('batchList') or []:
@@ -203,12 +203,14 @@ class Gateway:
                     if not key:
                         raise ValueError()
                     records = list(self.pages('getTransactionList', report, batchId=key))
+                    self.batch_details[key] = batch
                     self.batch_numbers[key] = {identifier(row['transId']) for row in records}
                     yield from records
                 cursor = stop
             yield from self.pages('getUnsettledTransactionList', report)
 
         self.batch_numbers = {}
+        self.batch_details = {}
         self.credit_details = {}
         credits = {}
         seen = set()
@@ -266,6 +268,26 @@ class Gateway:
                 return
         raise ValueError()
 
+
+    def merchant_totals(self, reference, stamp):
+        batch = getattr(self, 'batch_details', {}).get(reference)
+        if not batch or not batch.get('statistics'):
+            return None
+        if self.settlement({'batch': batch}).replace(tzinfo=None) != stamp:
+            raise ValueError()
+        seen = set()
+        totals = [Decimal(0), Decimal(0)]
+        for row in batch['statistics']:
+            account = row['accountType']
+            if not account or account in seen:
+                raise ValueError()
+            seen.add(account)
+            for index, field in enumerate(('chargeAmount', 'refundAmount')):
+                value = Decimal(str(row[field]))
+                if not value.is_finite() or value < 0 or value != value.quantize(Decimal('.01')):
+                    raise ValueError()
+                totals[index] += value
+        return tuple(map(float, totals))
 
     def statistics(self, batch):
         if not identifier(batch):

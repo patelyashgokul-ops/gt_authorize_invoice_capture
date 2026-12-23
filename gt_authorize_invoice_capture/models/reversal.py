@@ -93,6 +93,13 @@ class Original(models.Model):
             ('authorize_login', '=ilike', p.authorize_login)]), 'Duplicate merchant configuration.')
         if self.kind == 'authorize':
             require(tx.state == 'authorized' and not tx.payment_id, 'Authorization unavailable.')
+        elif not self.payment_id:
+            require(self.processor_status == 'captured_unsettled'
+                    and self.accounting_status in ('pending', 'exception')
+                    and tx.state == 'done' and not tx.payment_id and not tx.is_post_processed
+                    and not self.env['account.payment'].sudo().search_count([
+                        ('payment_transaction_id', '=', tx.id)]),
+                    'Resolve accounting before requesting a refund.')
         else:
             pay = self.payment_id
             require(tx.state == 'done' and pay and pay.move_id.state == 'posted'
@@ -121,6 +128,8 @@ class Original(models.Model):
         self._change('verified', processor_status=result.status, verified_at=now(), balance_verified=False)
         if result.status != 'settled':
             return {}
+        require(self.payment_id and self.accounting_status == 'completed',
+                'Complete receipt accounting before refund review.')
         try:
             stamp = gateway.settlement()
             end = now().replace(tzinfo=timezone.utc)
@@ -204,6 +213,8 @@ class Original(models.Model):
         original = clean(self).sudo()
         tx = original.transaction_id
         kind = 'refund' if request else 'void'
+        if not request and self.accounting_status == 'pending':
+            self._change('blocked', recovery_required=True)
         if request:
             tx = internal(tx)._create_child_transaction(request.amount, is_refund=True,
                 invoice_ids=[Command.set(request.credit_note_id.ids)])
@@ -271,7 +282,8 @@ class Original(models.Model):
         self.lock_for_update()
         req = self.request_id
         if self.state != 'processing' and not (verification and (
-                self.state == 'unknown' or self.processor_status == 'refund_pending')):
+                self.state == 'unknown' or self.processor_status == 'refund_pending'
+                or self.processor_status == 'refunded' and not self.batch_id)):
             return
         tx = internal(self.transaction_id)
         status, number = result.status, identifier(result.reference)
@@ -282,7 +294,8 @@ class Original(models.Model):
                         ('provider_id', '=', self.provider_id.id), ('provider_reference', '=', number),
                         ('id', '!=', tx.id)])):
                 status, number = 'unknown', ''
-            if self.processor_status in ACCEPTED and status not in ACCEPTED:
+            if (self.processor_status in ACCEPTED and status not in ACCEPTED
+                    or self.processor_status == 'refunded' and status != 'refunded'):
                 self._issue('external_refund_discrepancy')
                 return
             if number and not tx.provider_reference:
@@ -333,11 +346,9 @@ class Original(models.Model):
             return
         self._audit('synchronized')
 
-    def action_verify_processor(self):
-        if self.kind not in REVERSALS:
-            return super().action_verify_processor()
-        access(self, 'manager')
-        require(self.state == 'unknown' or self.processor_status == 'refund_pending',
+    def _verify_reversal(self):
+        require(self.state == 'unknown' or self.processor_status == 'refund_pending'
+                or self.processor_status == 'refunded' and not self.batch_id,
                 'No unresolved result.')
         op = clean(self).sudo()
         parent = op.original_id

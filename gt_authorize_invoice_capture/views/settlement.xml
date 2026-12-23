@@ -39,6 +39,9 @@
             <field name="reported_count" string="Merchant transactions" invisible="coverage != 'listed'"/>
             <field name="unmatched" invisible="coverage != 'listed'"/>
           </group>
+          <group string="All merchant transactions at last statistics check" invisible="not statistics_at">
+            <field name="statistics_at"/><field name="merchant_charges"/><field name="merchant_refunds"/>
+          </group>
           <notebook>
             <page string="Operations"><field name="operation_ids"/></page>
             <page string="Verification"><field name="event_ids"/></page>

@@ -97,16 +97,16 @@
       <form edit="0" create="1" delete="0" duplicate="0">
         <header>
           <button name="action_reversal" type="object" context="{'reversal_mode':'void'}" string="Void Authorization" groups="gt_authorize_invoice_capture.manager" invisible="processor_status != 'authorized' or capture_link or void_pending"/>
-          <button name="action_reversal" type="object" context="{'reversal_mode':'void'}" string="Void Unsettled Payment" groups="gt_authorize_invoice_capture.manager" invisible="void_pending or accounting_status != 'completed' or processor_status != 'captured_unsettled'"/>
+          <button name="action_reversal" type="object" context="{'reversal_mode':'void'}" string="Void Unsettled Payment" groups="gt_authorize_invoice_capture.manager" invisible="void_pending or external_hold or processor_status != 'captured_unsettled'"/>
           <button name="action_reversal" type="object" context="{'reversal_mode':'full'}" string="Request Full Refund" groups="gt_authorize_invoice_capture.operator" invisible="not can_request or not available_refund or confirmed_refunds"/>
           <button name="action_reversal" type="object" context="{'reversal_mode':'remaining'}" string="Refund Remaining Balance" groups="gt_authorize_invoice_capture.operator" invisible="not can_request or not available_refund or not confirmed_refunds"/>
           <button name="action_reversal" type="object" context="{'reversal_mode':'partial'}" string="Request Partial Refund" groups="gt_authorize_invoice_capture.operator" invisible="not can_request or available_refund &lt;= 0.01"/>
           <button name="action_refresh_balance" type="object" string="Verify Refund Eligibility" groups="gt_authorize_invoice_capture.operator" invisible="processor_status not in ['captured_unsettled','settled']"/>
-          <button name="action_verify_processor" type="object" string="Verify Refund Status" groups="gt_authorize_invoice_capture.manager" invisible="kind != 'refund' or (state != 'unknown' and processor_status != 'refund_pending')"/>
+          <button name="action_verify_processor" type="object" string="Verify Refund Status" groups="gt_authorize_invoice_capture.manager" invisible="kind != 'refund' or (state != 'unknown' and processor_status != 'refund_pending' and (processor_status != 'refunded' or batch_id))"/>
           <button name="action_verify_processor" type="object" string="Verify Void Status" groups="gt_authorize_invoice_capture.manager" invisible="kind != 'void' or state != 'unknown'"/>
           <button name="action_capture_authorized" type="object" string="Capture Authorized Payment" groups="gt_authorize_invoice_capture.manager" confirm="Collect the full authorized amount in sandbox?" invisible="kind != 'authorize' or processor_status != 'authorized' or capture_link or void_pending"/>
           <button name="action_verify_processor" type="object" string="Verify Processor Status" groups="gt_authorize_invoice_capture.manager" invisible="kind in ['void','refund'] or state not in ['unknown','succeeded'] or capture_link or processor_status in ['voided','expired']"/>
-          <button name="action_retry_accounting" type="object" string="Recover Accounting" groups="gt_authorize_invoice_capture.accountant" invisible="accounting_status == 'not_required' or processor_status == 'voided' and kind != 'void'"/>
+          <button name="action_retry_accounting" type="object" string="Recover Accounting" groups="gt_authorize_invoice_capture.accountant" invisible="external_hold or void_pending or accounting_status == 'not_required' or processor_status == 'voided' and kind != 'void'"/>
           <field name="capture_link" invisible="1"/>
           <field name="void_pending" invisible="1"/>
           <field name="can_request" invisible="1"/>
@@ -149,7 +149,7 @@
           </group>
           <group string="Processor settlement" col="4">
             <field name="batch_id" readonly="1"/><field name="settled_at" readonly="1"/>
-            <field name="last_poll" readonly="1"/><field name="poll_failures" readonly="1"/>
+            <field name="last_poll" readonly="1"/><field name="last_success" readonly="1"/><field name="poll_failures" readonly="1"/>
           </group>
           <group string="Native accounting" col="4">
             <field name="journal_entry_id"/><field name="bank_line_ids" widget="many2many_tags"/>

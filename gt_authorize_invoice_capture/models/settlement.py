@@ -5,7 +5,7 @@ from odoo.exceptions import UserError
 
 from .records import Protected, clean, link
 from ..services.gateway import Gateway, Result, identifier
-from ..services.validation import access, require, PREFIX
+from ..services.validation import access, require
 
 now = fields.Datetime.now
 OP = 'gt.authorize.operation'
@@ -35,6 +35,9 @@ class Batch(models.Model):
     unmatched = fields.Integer(compute='_totals')
     issue_count = fields.Integer(compute='_totals')
     reported_count = fields.Integer()
+    statistics_at = fields.Datetime()
+    merchant_charges = fields.Monetary()
+    merchant_refunds = fields.Monetary()
     coverage = fields.Selection([('partial', 'Incomplete'), ('listed', 'Batch list checked')])
     _identity = models.Constraint('UNIQUE(scope, environment, batch_ref)', 'Batch already tracked.')
 
@@ -111,6 +114,7 @@ class Monitoring(models.Model):
     batch_id = link(BATCH, False, index=True)
     verification_ids = fields.One2many(EVENT, 'operation_id')
     last_poll = fields.Datetime(index=True)
+    last_success = fields.Datetime()
     poll_failures = fields.Integer()
     external_hold = fields.Boolean()
 
@@ -151,8 +155,11 @@ class Monitoring(models.Model):
             if numbers is None:
                 numbers = {identifier(row['transId']) for row in gateway.pages('getTransactionList', batchId=reference)}
             if set(batch.operation_ids.mapped('processor_reference')) <= numbers:
+                totals = gateway.merchant_totals(reference, stamp)
+                if totals:
+                    values.update(merchant_charges=totals[0], merchant_refunds=totals[1], statistics_at=now())
                 values.update(coverage='listed', reported_count=len(numbers))
-        except (ValueError, KeyError, TypeError, OSError):
+        except (ValueError, KeyError, TypeError, OSError, ArithmeticError):
             pass
         super(Protected, batch).write(values)
         self._observe('batch', values['coverage'], self.processor_reference, self.amount, batch)
@@ -225,10 +232,14 @@ class Monitoring(models.Model):
         (self.original_id | self).sorted('id').lock_for_update()
         self.provider_id.lock_for_update()
         self._check_owner()
+        require(self.scope == self.provider_id.gt_scope == self.token_id.gt_scope
+                and self.provider_id.company_id == self.company_id
+                and self.environment == 'sandbox' and not self.provider_id.is_live,
+                'Review the merchant and environment.')
         unknown = self.state == 'unknown'
         success = False
         if self.kind in ('refund', 'void'):
-            success = super().action_verify_processor() and self.state == 'succeeded'
+            success = self._verify_reversal() and self.state == 'succeeded'
             self._observe('refund history' if self.kind == 'refund' else 'detail',
                           self.processor_status if success else 'incomplete',
                           self.processor_reference, self.amount if success else 0)
@@ -244,13 +255,17 @@ class Monitoring(models.Model):
             if self.accounting_status == 'pending' and (unknown or self.recovery_required or self.env.uid == SUPERUSER_ID):
                 self._change('blocked', recovery_required=True)
                 self._issue('accounting_payment_missing')
-        self._change('verified', last_poll=now(), poll_failures=0 if success else self.poll_failures + 1)
+        if self.processor_status in ('settled', 'refunded'):
+            success = success and self.batch_id.coverage == 'listed'
+        self._change('verified', last_poll=now(), last_success=now() if success else self.last_success,
+                     poll_failures=0 if success else self.poll_failures + 1)
 
     @api.model
     def _cron_verify(self):
         # One operation per transaction. Failed scans never advance a merchant cursor.
         self.env.cr.execute("""SELECT id FROM gt_authorize_operation
-            WHERE state='unknown' OR (state='succeeded' AND processor_status IN
+            WHERE state='unknown' OR (processor_status='refunded' AND batch_id IS NULL)
+            OR (state='succeeded' AND processor_status IN
             ('authorized','captured_unsettled','refund_pending','settled')
             AND (processor_status != 'settled' OR settled_at IS NULL OR settled_at > NOW()-interval '180 days'))
             ORDER BY last_poll NULLS FIRST, (state='unknown') DESC, id LIMIT 4""")
@@ -266,7 +281,9 @@ class Monitoring(models.Model):
                         op._poll()
                 except UserError:
                     op._change('blocked', last_poll=now(), poll_failures=op.poll_failures + 1)
-                    op._issue('merchant_scope_mismatch')
+                    mismatch = (op.scope != op.provider_id.gt_scope or op.environment != 'sandbox'
+                                or op.company_id != op.provider_id.company_id or op.provider_id.is_live)
+                    op._issue('merchant_scope_mismatch' if mismatch else 'reporting_coverage_incomplete')
 
 
     authorized_amount = fields.Monetary(compute='_measures', store=True)

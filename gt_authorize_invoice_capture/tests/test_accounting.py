@@ -187,7 +187,11 @@ class TestAccounting(CaptureCase):
             if method == 'getTransactionDetails':
                 data['transaction'] = charges[kw['transId']]
             elif method == 'getSettledBatchList':
-                data['batchList'] = [batch]
+                self.assertTrue(kw['includeStatistics'])
+                data['batchList'] = [dict(batch, statistics=[
+                    dict(accountType='Visa', chargeAmount='10000.00',
+                         refundAmount='750.00' if '703' in charges else '0.00'),
+                    dict(accountType='MasterCard', chargeAmount='50.00', refundAmount='0.00')])]
             elif method in ('getTransactionList', 'getUnsettledTransactionList'):
                 rows = [] if 'Unsettled' in method else list(charges.values()) + [
                     dict(transId='888', transactionStatus='settledSuccessfully')]
@@ -231,6 +235,8 @@ class TestAccounting(CaptureCase):
             self.assertEqual(op.batch_id.refunds, 750)
             self.assertEqual(op.batch_id.net, 9250)
             self.assertEqual(op.batch_id.unmatched, 1)
+            self.assertEqual(op.batch_id.merchant_charges, 10050)
+            self.assertEqual(op.batch_id.merchant_refunds, 750)
             self.assertEqual(sum(op.batch_id.operation_ids.mapped('managed_net')), 9250)
 
     def test_payment_rebinding(self):
@@ -419,3 +425,31 @@ class TestAccounting(CaptureCase):
         self.assertEqual(op.exception_ids.category, 'external_refund_detected')
         self.assertFalse(op.requests)
         self.assertEqual(op.verification_ids.filtered(lambda e: e.source == 'external refund').amount, 200)
+
+    def test_void_before_posting(self):
+        receipt = self.accepted()
+        def reply(gateway, method, **kw):
+            data = dict(messages=dict(resultCode='Ok'), refId=gateway.ref)
+            if method == 'getTransactionDetails':
+                data['transaction'] = dict(transId='770', transactionType='authCaptureTransaction',
+                    transactionStatus='capturedPendingSettlement', responseCode=1, authAmount=40,
+                    settleAmount=40, order=dict(invoiceNumber=receipt.merchant_ref),
+                    profile=dict(customerProfileId='56789', customerPaymentProfileId='12345'))
+            else:
+                self.assertEqual(kw['transactionRequest']['transactionType'], 'voidTransaction')
+                data['transactionResponse'] = dict(responseCode=1, transId='770', messages=[{}])
+            return data
+        with patch.object(Gateway, '_post', reply):
+            wizard = self.env['gt.authorize.refund.wizard'].with_user(self.manager).create(dict(
+                original_id=receipt.id, mode='void', amount=40, confirmed=True, reason='duplicate'))
+            void = self.operations.browse(wizard.action_confirm()['res_id']).sudo()
+            receipt._account()
+            self.assertFalse(receipt.payment_id)
+            self.assertTrue(void._claim())
+            void._apply_result(void._prepare_dispatch().submit())
+            void._account()
+            receipt._account()
+        self.assertEqual(void.accounting_status, 'completed')
+        self.assertEqual(receipt.accounting_status, 'not_required')
+        self.assertFalse(receipt.transaction_id.payment_id)
+        self.assertEqual(self.invoice.amount_residual, 100)

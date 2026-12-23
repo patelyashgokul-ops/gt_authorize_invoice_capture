@@ -130,7 +130,9 @@ class Accounting(models.Model):
         if not pay:
             require(not self.env['account.payment'].sudo().search_count([('payment_transaction_id', '=', tx.id)]),
                     'Review unlinked payment.')
-            parent._change('released', accounting_status='not_required', recovery_required=False)
+            parent._change('released', accounting_status='not_required', recovery_required=False, error_summary=False)
+            parent._resolve_verified({'accounting_failure', 'accounting_configuration_invalid',
+                                      'accounting_period_locked', 'accounting_payment_missing'})
         elif tx.state == 'cancel' and pay.move_id.state == 'cancel':
             return pay
         else:
@@ -151,7 +153,7 @@ class Accounting(models.Model):
         req = self.request_id
         (self.invoice_id | req.credit_note_id)._gt_fence()
         (self.original_id | self).sorted('id').lock_for_update()
-        if self.external_hold or self.processor_status == 'voided' and self.kind != 'void':
+        if self.external_hold or self._active_void() or self.processor_status == 'voided' and self.kind != 'void':
             return
         if self.state != 'succeeded' or (not recheck and self.accounting_status not in ('pending', 'exception')):
             return
