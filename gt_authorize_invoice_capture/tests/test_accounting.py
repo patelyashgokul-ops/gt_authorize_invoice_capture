@@ -165,3 +165,68 @@ class TestAccounting(CaptureCase):
                 gate._report('createTransaction')
             post.assert_not_called()
 
+
+    def test_managed_control_totals(self):
+        self.active = self.consent(limit_amount=5000)
+        self.active.with_user(self.manager).action_activate()
+        charges = {}
+        stamp = fields.Datetime.now()
+        batch = dict(batchId='123', settlementState='settledSuccessfully',
+                     settlementTimeUTC=stamp.isoformat()+'Z')
+        for key in ('701','702'):
+            self.invoice = self.init_invoice('out_invoice', amounts=[5000], taxes=[], post=True)
+            op = self.accepted(5000, key)
+            op._account()
+            self.assertEqual(self.invoice.amount_residual, 0)
+            charges[key] = dict(transId=key, transactionType='authCaptureTransaction', responseCode=1,
+                                transactionStatus='settledSuccessfully', authAmount=5000, settleAmount=5000,
+                                batch=batch, order=dict(invoiceNumber=op.merchant_ref),
+                                profile=dict(customerProfileId='56789', customerPaymentProfileId='12345'))
+        def report(gate, method, **kw):
+            data = dict(messages=dict(resultCode='Ok'))
+            if method == 'getTransactionDetails':
+                data['transaction'] = charges[kw['transId']]
+            elif method == 'getSettledBatchList':
+                data['batchList'] = [batch]
+            elif method in ('getTransactionList', 'getUnsettledTransactionList'):
+                rows = [] if 'Unsettled' in method else list(charges.values()) + [
+                    dict(transId='888', transactionStatus='settledSuccessfully')]
+                data.update(totalNumInResultSet=len(rows), transactions=rows)
+            elif method == 'createTransaction':
+                request = kw['transactionRequest']
+                self.assertEqual(request['transactionType'], 'refundTransaction')
+                charges['703'] = dict(transId='703', refTransId='702', transactionType='refundTransaction',
+                    transactionStatus='refundSettledSuccessfully', settleAmount='750', responseCode=1,
+                    order=request['order'], batch=batch)
+                data.update(refId=gate.ref, transactionResponse=dict(transId='703', refTransID='702',
+                            responseCode=1, messages=[{}]))
+            else:
+                raise AssertionError(method)
+            return data
+        with patch.object(Gateway, '_post', report):
+            for rec in self.operations.search([('processor_reference','in',list(charges))]):
+                rec.with_user(self.manager).action_verify_processor()
+            note = self.invoice._reverse_moves()
+            if note.state == 'draft':
+                note.action_post()
+            before = note.amount_residual
+            req = self.refunds.with_user(self.operator).create(dict(original_id=op.id, amount=750,
+                credit_note_id=note.id, reason='returned_goods'))
+            req.action_submit()
+            req = req.with_user(self.manager)
+            req.action_approve()
+            req.action_execute()
+            refund = req.operation_id.sudo()
+            self.assertTrue(refund._claim())
+            refund._apply_result(refund._prepare_dispatch().submit())
+            refund._account()
+            req.operation_id.action_verify_processor()
+            self.assertEqual(refund.payment_id.payment_type, 'outbound')
+            self.assertEqual(note.amount_residual, before-750)
+            self.assertEqual(op.payment_id.amount, 5000)
+            self.assertEqual(op.batch_id, refund.batch_id)
+            self.assertEqual(op.batch_id.captures, 10000)
+            self.assertEqual(op.batch_id.refunds, 750)
+            self.assertEqual(op.batch_id.net, 9250)
+            self.assertEqual(op.batch_id.unmatched, 1)
+            self.assertEqual(sum(op.batch_id.operation_ids.mapped('managed_net')), 9250)
