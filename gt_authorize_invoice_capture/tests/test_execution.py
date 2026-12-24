@@ -360,6 +360,13 @@ class TestExecution(CaptureCase):
         self.active = self.consent(token_id=self.token.id)
         self.active.with_user(self.manager).action_activate()
         self.assertTrue(self.wizard().live)
+        receipt = self.queue()
+        self.assertEqual(self.process(receipt), 1)
+        lines = receipt.payment_id.move_id.line_ids
+        self.assertEqual(sum(lines.mapped('debit')), 40)
+        self.assertEqual(sum(lines.mapped('credit')), 40)
+        self.assertEqual(lines.filtered(lambda l: l.account_id.account_type == 'asset_receivable').balance, -40)
+        self.assertEqual(self.invoice.amount_residual, 60)
         op = self.queue()
         self.assertEqual(op.environment, 'production')
         self.assertTrue(op._claim())

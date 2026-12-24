@@ -127,6 +127,10 @@ class TestReversal(CaptureCase):
         self.assertEqual(note.amount_residual, open_note - 50)
         self.assertEqual(self.invoice.amount_residual, open_invoice)
         self.assertEqual(child.transaction_id.invoice_ids, note)
+        lines = child.payment_id.move_id.line_ids
+        self.assertEqual(sum(lines.mapped('debit')), 50)
+        self.assertEqual(sum(lines.mapped('credit')), 50)
+        self.assertEqual(lines.filtered(lambda l: l.account_id.account_type == 'asset_receivable').balance, 50)
 
     def test_refund_timeout(self):
         op = self.settled()
