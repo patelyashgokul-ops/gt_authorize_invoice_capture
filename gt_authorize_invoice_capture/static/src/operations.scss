@@ -10,7 +10,7 @@
         h2 { margin-top: 0; }
     }
     .gt_filters, .gt_cards, .gt_bottom {
-        display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+        display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
     }
     label { min-width: 0; font-weight: 500; }
     select, input { margin-top: 5px; min-height: 36px; }
