@@ -25,19 +25,11 @@ class Accounting(models.Model):
         journal = provider.journal_id
         require(op.company_id.currency_id == op.currency_id == op.env.ref('base.USD')
                 and op.company_id == provider.company_id == journal.company_id
-                and provider.gt_scope == op.scope and op.environment == 'sandbox' and not provider.is_live
+                and provider.gt_scope == op.scope and op.environment == provider._gt_environment()
                 and journal.active and journal.type == 'bank'
                 and (not journal.currency_id or journal.currency_id == op.currency_id),
-                'Select the sandbox merchant and a USD bank journal in the USD company.')
-        incoming = journal.inbound_payment_method_line_ids.filtered(lambda l: l.payment_provider_id == provider)
-        outgoing = journal.outbound_payment_method_line_ids.filtered(lambda l: l.code == 'manual')
-        for method, direction in [(incoming, 'receipts'), (outgoing, 'payments')]:
-            account = method.payment_account_id
-            require(len(method) == 1 and account and account.active and account.reconcile
-                    and account.account_type in ('asset_current', 'liability_current')
-                    and op.company_id in account.company_ids and account != journal.default_account_id
-                    and (not account.currency_id or account.currency_id == op.currency_id),
-                    'Configure one eligible method with a separate outstanding account for ' + direction + '.')
+                'Select the matching merchant and a USD bank journal in the USD company.')
+        incoming, outgoing = provider._gt_methods()
         receivable = op.partner_id.commercial_partner_id.property_account_receivable_id
         require(receivable.active and receivable.reconcile and receivable.account_type == 'asset_receivable'
                 and op.invoice_id.line_ids.filtered(lambda l: l.display_type == 'payment_term').account_id == receivable,

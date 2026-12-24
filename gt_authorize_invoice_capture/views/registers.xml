@@ -1,5 +1,5 @@
 <odoo>
-  <menuitem id="root" name="Authorize.Net Operations" groups="gt_authorize_invoice_capture.reader" sequence="65"/>
+  <menuitem id="root" web_icon="gt_authorize_invoice_capture,static/description/icon.png" name="Authorize.Net Operations" groups="gt_authorize_invoice_capture.reader" sequence="65"/>
   <record id="consent_list" model="ir.ui.view">
     <field name="name">gt.authorize.consent.list</field>
     <field name="model">gt.authorize.consent</field>
@@ -114,7 +114,7 @@
           <button name="action_refresh_balance" type="object" string="Verify Refund Eligibility" groups="gt_authorize_invoice_capture.operator" invisible="processor_status not in ['captured_unsettled','settled']"/>
           <button name="action_verify_processor" type="object" string="Verify Refund Status" groups="gt_authorize_invoice_capture.manager" invisible="kind != 'refund' or (state != 'unknown' and processor_status != 'refund_pending' and (processor_status != 'refunded' or batch_id))"/>
           <button name="action_verify_processor" type="object" string="Verify Void Status" groups="gt_authorize_invoice_capture.manager" invisible="kind != 'void' or state != 'unknown'"/>
-          <button name="action_capture_authorized" type="object" string="Capture Authorized Payment" groups="gt_authorize_invoice_capture.manager" confirm="Collect the full authorized amount in sandbox?" invisible="kind != 'authorize' or processor_status != 'authorized' or capture_link or void_pending"/>
+          <button name="action_capture_authorized" type="object" string="Capture Authorized Payment" groups="gt_authorize_invoice_capture.manager" confirm="Collect the full authorized amount in the displayed environment? Production moves real funds." invisible="kind != 'authorize' or processor_status != 'authorized' or capture_link or void_pending"/>
           <button name="action_verify_processor" type="object" string="Verify Processor Status" groups="gt_authorize_invoice_capture.manager" invisible="kind in ['void','refund'] or state not in ['unknown','succeeded'] or capture_link or processor_status in ['voided','expired']"/>
           <button name="action_retry_accounting" type="object" string="Recover Accounting" groups="gt_authorize_invoice_capture.accountant" invisible="external_hold or void_pending or accounting_status == 'not_required' or processor_status == 'voided' and kind != 'void'"/>
           <field name="capture_link" invisible="1"/>
@@ -256,7 +256,7 @@
           <button name="action_approve" string="Approve" class="btn-primary" confirm="Approve this request for separate execution?" type="object" groups="gt_authorize_invoice_capture.manager" invisible="not id or state != 'submitted' or requested_by == uid"/>
           <button name="action_reject" string="Reject" type="object" groups="gt_authorize_invoice_capture.manager" invisible="not id or state != 'submitted' or requested_by == uid"/>
           <button name="action_cancel" string="Cancel" type="object" groups="gt_authorize_invoice_capture.accountant,gt_authorize_invoice_capture.operator" invisible="not id or state not in ['draft','submitted','approved']"/>
-          <button name="action_execute" type="object" string="Queue Approved Refund" groups="gt_authorize_invoice_capture.manager" invisible="state != 'approved'" confirm="Queue sandbox refund to the original card?"/>
+          <button name="action_execute" type="object" string="Queue Approved Refund" groups="gt_authorize_invoice_capture.manager" invisible="state != 'approved'" confirm="Queue refund to the original card in the displayed environment? Production moves real funds."/>
           <field name="state" widget="statusbar" readonly="1"/>
         </header>
         <sheet>

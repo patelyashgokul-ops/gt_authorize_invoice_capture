@@ -8,16 +8,23 @@
         <page string="Invoice Capture" invisible="code != 'authorize'" groups="base.group_system">
           <group>
             <div class="alert alert-info" role="status" colspan="2">
-              <strong>Sandbox setup checklist</strong>
+              <strong>Merchant setup checklist</strong>
               <ul class="mb-0">
-                <li>Configure native sandbox credentials, an active card method and USD only.</li>
+                <li>Configure native credentials, an active card method and USD only.</li>
                 <li>Match the company and merchant. Use a USD bank journal with separate outstanding receipt and payment accounts.</li>
                 <li>Choose the approval policy and assign independent managers.</li>
                 <li>Review the reporting schedule under Scheduled Actions before enabling it.</li>
               </ul>
-              Production execution is disabled. These steps do not test connectivity.
+              Enabling backend operations authorizes sending merchant authentication, payment profile IDs,
+              USD amounts, transaction references and reporting queries to Authorize.Net.
+              Production requires separate confirmation and Always approval.
             </div>
-            <field name="gt_enabled"/>
+            <field name="gt_enabled" readonly="is_live"/>
+            <button name="action_gt_enable" type="object" string="Enable Production" class="btn-danger"
+                    invisible="not is_live or gt_production"
+                    confirm="I authorize real transactions and Authorize.Net data transmission. I verified this merchant, customer authorization requirements, accounting settings, independent refund approval and merchant compliance responsibilities. Authenticate and enable production?"/>
+            <button name="action_gt_suspend" type="object" string="Suspend Production" invisible="not gt_production"
+                    confirm="Stop new managed dispatch? In-flight transactions and reporting may continue."/>
             <field name="gt_production" readonly="1" invisible="not is_live"/>
             <field name="gt_policy"/>
             <field name="gt_threshold" invisible="gt_policy != 'threshold'"/>

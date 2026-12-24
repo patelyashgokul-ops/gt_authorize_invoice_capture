@@ -1,4 +1,4 @@
-"""Sandbox only. No payloads or network exceptions cross this boundary."""
+"""No payloads or network exceptions cross this boundary."""
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -11,6 +11,32 @@ import requests
 from .validation import require
 
 URL = 'https://apitest.authorize.net/xml/v1/request.api'
+LIVE_URL = 'https://api.authorize.net/xml/v1/request.api'
+
+
+def authenticate(provider):
+    try:
+        auth = dict(name=provider.authorize_login, transactionKey=provider.authorize_transaction_key)
+        reply = post(LIVE_URL, {'authenticateTestRequest': {'merchantAuthentication': auth}})
+        return reply['messages']['resultCode'] == 'Ok'
+    except Exception:
+        return False
+
+
+def post(url, body):
+    with requests.Session() as session:
+        session.trust_env = False
+        with session.post(url, json=body, timeout=(4, 15), verify=True, stream=True,
+                          headers={'Accept-Encoding': 'identity'}, allow_redirects=False) as response:
+            if response.status_code != 200 or response.headers.get('Content-Encoding', 'identity') != 'identity':
+                raise ValueError()
+            raw = response.raw.read(1048577)
+            if len(raw) > 1048576:
+                raise ValueError()
+            return json.loads(raw.decode('utf-8-sig'), parse_float=Decimal)
+
+
+
 TYPES = dict(authorize='authOnlyTransaction', authorize_capture='authCaptureTransaction',
              capture='priorAuthCaptureTransaction', void='voidTransaction', refund='refundTransaction')
 STATUSES = dict(authorizedPendingCapture='authorized', capturedPendingSettlement='captured_unsettled',
@@ -57,10 +83,12 @@ def normalize(data, ref, kind, original):
 class Gateway:
     def __init__(self, op):
         p = op.provider_id.sudo()
-        require(p.code == 'authorize' and not p.is_live and op.environment == 'sandbox'
+        require(p.code == 'authorize' and op.environment == p._gt_environment()
                 and p.gt_scope == op.scope == op.token_id.gt_scope and p.company_id == op.company_id
                 and p.available_currency_ids == op.currency_id == op.env.ref('base.USD')
-                and p.authorize_login and p.authorize_transaction_key, 'Check sandbox merchant binding.')
+                and p.authorize_login and p.authorize_transaction_key, 'Check merchant binding.')
+        self.url = LIVE_URL if p.is_live else URL
+        self.enabled = p.gt_enabled and (not p.is_live or p.gt_production)
         self.stop = monotonic() + 35
         self.auth = dict(name=p.authorize_login, transactionKey=p.authorize_transaction_key)
         self.customer = op.token_id.authorize_profile
@@ -75,18 +103,10 @@ class Gateway:
 
     def _post(self, method, **values):
         body = {method + 'Request': dict(merchantAuthentication=self.auth, refId=self.ref, **values)}
-        with requests.Session() as session:
-            session.trust_env = False
-            with session.post(URL, json=body, timeout=(4, 15), verify=True, stream=True,
-                              headers={'Accept-Encoding': 'identity'}, allow_redirects=False) as response:
-                if response.status_code != 200 or response.headers.get('Content-Encoding', 'identity') != 'identity':
-                    raise ValueError()
-                raw = response.raw.read(1048577)
-                if len(raw) > 1048576:
-                    raise ValueError()
-                return json.loads(raw.decode('utf-8-sig'), parse_float=Decimal)
+        return post(self.url, body)
 
     def submit(self):
+        require(self.enabled, 'Managed dispatch is suspended.')
         request = dict(transactionType=TYPES[self.kind], amount=self.amount)
         if self.kind == 'void':
             request = dict(transactionType=TYPES['void'], refTransId=self.original)

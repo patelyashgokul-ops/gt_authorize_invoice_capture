@@ -68,16 +68,16 @@ class Execution(models.Model):
         require(not (self.original_id or self).external_hold, 'Review external activity.')
         provider = actor.provider_id.sudo()
         require(not provider.with_context(active_test=False).search_count([
-            ('id', '!=', provider.id), ('code', '=', 'authorize'), ('is_live', '=', False),
+            ('id', '!=', provider.id), ('code', '=', 'authorize'), ('is_live', '=', provider.is_live),
             ('authorize_login', '=ilike', provider.authorize_login)]),
-            'Resolve duplicate sandbox merchant configurations.')
+            'Resolve duplicate merchant configurations.')
         if actor.original_id:
             access(actor, 'manager')
-        require(actor.environment == 'sandbox' and actor.scope == actor.token_id.gt_scope
+        require(actor.environment == provider._gt_environment() and actor.scope == actor.token_id.gt_scope
                 and identifier(actor.token_id.authorize_profile) and identifier(actor.token_id.provider_ref)
                 and actor.consent_id.authorization_scope == 'staff_invoice_payments'
                 and actor.consent_id.approved_by and actor._digest() == actor.fingerprint,
-                'Check sandbox token identifiers and consent revision.')
+                'Check token identifiers and consent revision.')
         require(actor.invoice_id.partner_id == actor.partner_id and actor.consent_id.token_id == actor.token_id
                 and actor.consent_id.provider_id == actor.provider_id, 'Payment ownership mismatch.')
         if self.original_id:

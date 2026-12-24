@@ -332,3 +332,54 @@ class TestExecution(CaptureCase):
         self.assertEqual(op.processor_status, 'settled')
         self.assertFalse(op.payment_id.is_matched)
 
+
+    def test_live_control(self):
+        p = self.provider
+        with self.assertRaises(AccessError):
+            p.with_user(self.operator).action_gt_enable()
+        with self.assertRaises(ValidationError):
+            p.with_context(default_gt_production=True).write({'gt_production': True})
+        p.write({'is_live': True})
+        self.assertFalse(p.gt_enabled)
+        with patch('requests.Session.post', side_effect=TimeoutError):
+            with self.assertRaises(ValidationError):
+                p.action_gt_enable()
+        self.assertFalse(p.gt_production)
+        with patch('requests.Session.post') as post:
+            response = post.return_value.__enter__.return_value
+            response.headers = {}
+            response.status_code = 200
+            response.raw.read.return_value = b'{"messages":{"resultCode":"Ok"}}'
+            p.action_gt_enable()
+            self.assertIn('authenticateTestRequest', post.call_args.kwargs['json'])
+            self.assertEqual(post.call_args.args[0], 'https://api.authorize.net/xml/v1/request.api')
+        self.assertTrue(p.gt_production)
+        with self.assertRaises(ValidationError):
+            self.charge()
+        self.token = self.make_token(p)
+        self.active = self.consent()
+        self.active.with_user(self.manager).action_activate()
+        op = self.queue()
+        self.assertEqual(op.environment, 'production')
+        self.assertTrue(op._claim())
+        task = op._prepare_dispatch()
+        with patch('requests.Session.post', side_effect=TimeoutError) as post:
+            op._apply_result(task.submit())
+            post.assert_called_once()
+            self.assertEqual(post.call_args.args[0], 'https://api.authorize.net/xml/v1/request.api')
+        p.action_gt_suspend()
+        self.assertFalse(p.gt_production)
+        self.assertTrue(op._reserved())
+        self.assertFalse(op._claim())
+        self.assertEqual(op.state, 'unknown')
+        with self.assertRaises(ValidationError):
+            Gateway(op).submit()
+        with self.assertRaises(ValidationError):
+            self.charge()
+
+    def test_portal_and_public_registers(self):
+        from odoo.tests.common import new_test_user
+        portal = new_test_user(self.env, login='capture_portal', groups='base.group_portal')
+        for user in (self.env.ref('base.public_user'), portal):
+            with self.assertRaises(AccessError):
+                self.operations.with_user(user).search_count([])

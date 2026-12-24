@@ -1,7 +1,12 @@
 {
-    'name': 'Authorize.Net Invoice Capture',
+    'name': 'Authorize.Net Capture',
+    'support': 'patelyash.gokul@gmail.com',
+    'images': ['static/description/banner.png'],
+    'description': 'Authorize.Net Invoice Capture requires an external merchant account. '
+                   'Enabling backend operations permits sending merchant authentication, payment '
+                   'profile IDs, USD amounts, transaction references and reporting queries to Authorize.Net.',
     'summary': 'Controlled Authorize.Net invoice payments, refunds and transaction recovery.',
-    'version': '20.0.5.0.0',
+    'version': '20.0.6.0.0',
     'author': 'Golok Technology',
     'category': 'Accounting/Accounting',
     'license': 'OPL-1',

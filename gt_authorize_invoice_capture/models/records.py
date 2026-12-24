@@ -338,6 +338,6 @@ class Audit(models.Model):
         super(Protected, clean(self).sudo()).create({
             'name': 'EV-' + uuid4().hex, 'actor_id': (record.requested_by.id if key == 'operation_id'
                 and self.env.uid == 1 else self.env.uid), key: record.id,
-            'company_id': record.company_id.id, 'previous_state': old, 'new_state': ('live' if record.is_live else 'test') if key == 'provider_id' else record.state,
+            'company_id': record.company_id.id, 'previous_state': old, 'new_state': (record._gt_environment() + (' enabled' if record.gt_enabled else ' suspended')) if key == 'provider_id' else record.state,
             'event': event, 'summary': event.replace('_', ' ').capitalize(),
         })

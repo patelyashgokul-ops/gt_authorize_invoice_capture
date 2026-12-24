@@ -3,7 +3,7 @@
     <field name="name">gt.authorize.refund.wizard.form</field>
     <field name="model">gt.authorize.refund.wizard</field>
     <field name="arch" type="xml">
-      <form string="Confirm Sandbox Reversal">
+      <form string="Confirm Reversal">
         <group><group>
           <field name="original_id" readonly="1" force_save="1"/>
           <field name="request_id" invisible="1" force_save="1"/>

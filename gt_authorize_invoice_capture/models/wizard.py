@@ -35,7 +35,7 @@ class Invoice(models.Model):
         require(self.state == 'posted' and self.move_type == 'out_invoice' and self.gt_available > 0
                 and self.currency_id == self.env.ref('base.USD'), 'Select an open USD customer invoice.')
         eligible = self.env['gt.authorize.invoice.payment.wizard']._eligible(self)
-        require(eligible, 'Activate consent for this customer and an eligible sandbox card first.')
+        require(eligible, 'Activate consent for this customer and an eligible card first.')
         return dict(type='ir.actions.act_window', res_model='gt.authorize.invoice.payment.wizard',
                     view_mode='form', target='new', name='Authorize.Net Payment',
                     context=dict(default_invoice_id=self.id, default_amount=self.gt_available,
@@ -44,7 +44,7 @@ class Invoice(models.Model):
 
 class Wizard(models.TransientModel):
     _name = 'gt.authorize.invoice.payment.wizard'
-    _description = 'Confirm sandbox invoice payment'
+    _description = 'Confirm invoice payment'
 
     invoice_id = fields.Many2one('account.move', required=True)
     company_id = fields.Many2one(related='invoice_id.company_id', compute_sudo=False)
@@ -62,7 +62,8 @@ class Wizard(models.TransientModel):
     amount = fields.Monetary(required=True)
     kind = fields.Selection([('authorize', 'Authorize only — reserve funds'),
                              ('authorize_capture', 'Authorize and capture — collect payment')], required=True)
-    confirmed = fields.Boolean('I confirm this sandbox operation and amount')
+    live = fields.Boolean(related='consent_id.provider_id.is_live', compute_sudo=False)
+    confirmed = fields.Boolean('I confirm this operation and amount')
 
     @api.constrains('invoice_id', 'consent_id')
     def _check_documents(self):

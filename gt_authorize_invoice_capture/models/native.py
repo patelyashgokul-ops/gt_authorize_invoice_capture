@@ -3,6 +3,7 @@ from uuid import uuid4
 from odoo import api, fields, models
 from odoo.exceptions import AccessError
 
+from ..services.gateway import authenticate
 from ..services.validation import access, require, provider_ready, PREFIX
 
 
@@ -17,9 +18,57 @@ class Provider(models.Model):
     gt_scope = fields.Char(copy=False, readonly=True)
     _gt_unique_scope = models.Constraint('UNIQUE(gt_scope)', 'Merchant scope must be unique.')
 
+    def _gt_environment(self):
+        return 'production' if self.is_live else 'sandbox'
+
+    def _gt_methods(self):
+        journal = self.journal_id
+        require(journal.active and journal.company_id == self.company_id and journal.type == 'bank'
+                and (not journal.currency_id or journal.currency_id == self.available_currency_ids),
+                'Configure a matching USD bank journal.')
+        incoming = journal.inbound_payment_method_line_ids.filtered(lambda l: l.payment_provider_id == self)
+        outgoing = journal.outbound_payment_method_line_ids.filtered(lambda l: l.code == 'manual')
+        for method, direction in [(incoming, 'receipts'), (outgoing, 'payments')]:
+            account = method.payment_account_id
+            require(len(method) == 1 and account and account.active and account.reconcile
+                    and account.account_type in ('asset_current', 'liability_current')
+                    and self.company_id in account.company_ids and account != journal.default_account_id
+                    and (not account.currency_id or account.currency_id == self.available_currency_ids),
+                    'Configure one eligible method with a separate outstanding account for ' + direction + '.')
+        return incoming, outgoing
+
+    def _gt_admin(self):
+        self.ensure_one()
+        if not self.env.user.has_group('base.group_system') or self.company_id not in self.env.companies:
+            raise AccessError('Settings access in the provider company is required.')
+        self.check_access('write')
+        self.lock_for_update()
+
+    def action_gt_enable(self):
+        self._gt_admin()
+        require(self.is_live and self.active and self.code == 'authorize' and self.gt_scope
+                and not self.gt_production and self.gt_policy == 'always'
+                and self.authorize_login and self.authorize_transaction_key
+                and self.available_currency_ids == self.env.ref('base.USD') == self.company_id.currency_id
+                and self.payment_method_ids.filtered(lambda m: m.active and m.code == 'card'),
+                'Review live merchant, USD card and mandatory independent approval settings.')
+        require(not self.sudo().with_context(active_test=False).search_count([
+            ('id', '!=', self.id), ('code', '=', 'authorize'), ('is_live', '=', True),
+            ('authorize_login', '=ilike', self.authorize_login)]), 'Duplicate live merchant.')
+        self._gt_methods()
+        require(authenticate(self), 'Merchant authentication failed. Verify native credentials.')
+        super(Provider, self).write(dict(gt_enabled=True, gt_production=True))
+        self._gt_configured()
+        return True
+
+    def action_gt_suspend(self):
+        self._gt_admin()
+        return self.write({'gt_enabled': False})
+
     @api.model_create_multi
     def create(self, vals_list):
-        providers = super().create([dict(v, gt_scope=uuid4().hex) for v in vals_list])
+        require(not any(v.get('gt_production') for v in vals_list), 'Enable production separately.')
+        providers = super().create([dict(v, gt_scope=uuid4().hex, gt_production=False) for v in vals_list])
         for p in providers.filtered('gt_enabled'):
             p._gt_configured()
         return providers
@@ -27,6 +76,14 @@ class Provider(models.Model):
     def write(self, vals):
         if 'gt_scope' in vals:
             raise AccessError('Merchant identifiers are generated internally.')
+        if vals.get('gt_production'):
+            self.check_access('write')
+            require(False, 'Use the dedicated production confirmation.')
+        if vals.get('gt_enabled') is False or vals.get('gt_production') is False:
+            vals = dict(vals, gt_enabled=False, gt_production=False)
+        if {'authorize_transaction_key', 'journal_id', 'gt_policy', 'available_currency_ids'} & vals.keys():
+            for provider in self.filtered('gt_production'):
+                provider.action_gt_suspend()
         rotate = {'authorize_login', 'company_id', 'is_live', 'code'} & vals.keys()
         settings = {'gt_enabled', 'gt_production', 'gt_policy', 'gt_threshold'} & vals.keys()
         if vals.get('active') is False:
@@ -56,7 +113,8 @@ class Provider(models.Model):
     def _gt_configured(self):
         if self.gt_enabled:
             provider_ready(self)
-        require(not self.gt_production, 'Production execution is disabled.')
+        require(not self.gt_production or (self.is_live and self.gt_enabled and self.gt_policy == 'always'),
+                'Suspend production before changing settings.')
         require(self.gt_policy != 'threshold' or 0 < self.gt_threshold < float('inf'),
                 'Set a positive refund threshold.')
         self.env['gt.authorize.audit.event']._log(self, 'configuration')

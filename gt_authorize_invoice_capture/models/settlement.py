@@ -237,7 +237,7 @@ class Monitoring(models.Model):
         self._check_owner()
         require(self.scope == self.provider_id.gt_scope == self.token_id.gt_scope
                 and self.provider_id.company_id == self.company_id
-                and self.environment == 'sandbox' and not self.provider_id.is_live,
+                and self.environment == self.provider_id._gt_environment(),
                 'Review the merchant and environment.')
         unknown = self.state == 'unknown'
         success = False
@@ -284,8 +284,8 @@ class Monitoring(models.Model):
                         op._poll()
                 except UserError:
                     op._change('blocked', last_poll=now(), poll_failures=op.poll_failures + 1)
-                    mismatch = (op.scope != op.provider_id.gt_scope or op.environment != 'sandbox'
-                                or op.company_id != op.provider_id.company_id or op.provider_id.is_live)
+                    mismatch = (op.scope != op.provider_id.gt_scope or op.environment != op.provider_id._gt_environment()
+                                or op.company_id != op.provider_id.company_id)
                     op._issue('merchant_scope_mismatch' if mismatch else 'reporting_coverage_incomplete')
 
 

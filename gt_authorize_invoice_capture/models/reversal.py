@@ -79,7 +79,7 @@ class Original(models.Model):
         tx = self.transaction_id
         require(not self.external_hold and self.kind in ('authorize', 'capture', 'authorize_capture') and self.state == 'succeeded'
                 and self.processor_status in ('authorized', 'captured_unsettled', 'settled')
-                and self.environment == 'sandbox' and self.scope == p.gt_scope == self.token_id.gt_scope
+                and self.environment == p._gt_environment() and self.scope == p.gt_scope == self.token_id.gt_scope
                 and identifier(self.processor_reference) and self.merchant_ref
                 and self.company_id == p.company_id == self.invoice_id.company_id
                 and self.invoice_id.partner_id == self.partner_id and self.invoice_id.state == 'posted'
@@ -89,7 +89,7 @@ class Original(models.Model):
                 and not self._capture_child() and not self._active_void().filtered(lambda o: o != current),
                 'Check original payment ownership and conflicting operations.')
         require(not p.with_context(active_test=False).search_count([
-            ('id', '!=', p.id), ('code', '=', 'authorize'), ('is_live', '=', False),
+            ('id', '!=', p.id), ('code', '=', 'authorize'), ('is_live', '=', p.is_live),
             ('authorize_login', '=ilike', p.authorize_login)]), 'Duplicate merchant configuration.')
         if self.kind == 'authorize':
             require(tx.state == 'authorized' and not tx.payment_id, 'Authorization unavailable.')
@@ -196,7 +196,7 @@ class Original(models.Model):
                 or (mode != 'void' and self.available_refund > 0
                     and (mode == 'partial' or (mode == 'remaining') == bool(self.confirmed_refunds))),
                 'Eligibility changed. Refresh the payment before continuing.')
-        return dict(type='ir.actions.act_window', name=self.env._('Review sandbox reversal'), res_model='gt.authorize.refund.wizard',
+        return dict(type='ir.actions.act_window', name=self.env._('Review reversal'), res_model='gt.authorize.refund.wizard',
                     view_mode='form', target='new', context=dict(default_original_id=self.id,
                     default_mode=mode, default_amount=self.amount if mode == 'void' else
                     (0 if mode == 'partial' else self.available_refund)))
@@ -526,7 +526,7 @@ class RefundRequest(models.Model):
     def action_reject(self, reason=None):
         self._guard('manager', ['submitted'])
         if reason is None:
-            return dict(type='ir.actions.act_window', name=self.env._('Review sandbox reversal'), res_model='gt.authorize.refund.wizard',
+            return dict(type='ir.actions.act_window', name=self.env._('Review reversal'), res_model='gt.authorize.refund.wizard',
                         view_mode='form', target='new', context=dict(default_mode='reject',
                         default_original_id=self.original_id.id, default_request_id=self.id))
         require(reason in ('insufficient_evidence', 'incorrect_amount', 'policy'), 'Choose a rejection reason.')
@@ -544,7 +544,7 @@ class RefundRequest(models.Model):
 
 class Wizard(models.TransientModel):
     _name = 'gt.authorize.refund.wizard'
-    _description = 'Confirm sandbox reversal'
+    _description = 'Confirm reversal'
 
     original_id = fields.Many2one(OP, required=True)
     request_id = fields.Many2one(REQUEST)

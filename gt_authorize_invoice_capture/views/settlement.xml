@@ -100,7 +100,7 @@
   <menuitem id="reconciliation_menu" parent="root" action="reconciliation_action" sequence="41"/>
   <data noupdate="1">
     <record id="cron_reporting" model="ir.cron">
-      <field name="name">Authorize.Net sandbox verification</field>
+      <field name="name">Authorize.Net managed verification</field>
       <field name="model_id" ref="model_gt_authorize_operation"/>
       <field name="state">code</field>
       <field name="code">model._cron_verify()</field>
