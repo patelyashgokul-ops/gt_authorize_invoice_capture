@@ -12,6 +12,27 @@ from .common import CaptureCase
 
 @tagged('post_install', '-at_install')
 class TestFoundation(CaptureCase):
+    def test_import_controlled_fields(self):
+        operation = self.charge()
+        for record, field, value in (
+            (self.active, 'state', 'revoked'),
+            (operation, 'state', 'succeeded'),
+            (operation, 'processor_reference', '1234'),
+            (self.provider, 'gt_production', 'True'),
+        ):
+            with self.subTest(model=record._name, field=field):
+                actor = self.env.ref('base.user_admin') if record == self.provider else self.operator
+                target = record.with_user(actor).with_context(import_file=True, gt_internal=True)
+                previous = record[field]
+                try:
+                    result = target.load(['.id', field], [[str(record.id), value]])
+                except (AccessError, ValidationError):
+                    pass
+                else:
+                    self.assertTrue(any(m['type'] == 'error' for m in result['messages']))
+                self.assertEqual(record[field], previous)
+        self.network.assert_not_called()
+
     def test_install(self):
         for name in ('account', 'payment', 'account_payment', 'payment_authorize', 'mail',
                      'gt_authorize_invoice_capture'):

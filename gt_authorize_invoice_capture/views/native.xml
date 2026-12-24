@@ -1,4 +1,32 @@
 <odoo>
+  <record id="production_confirmation" model="ir.ui.view">
+    <field name="name">gt.authorize.production.wizard.form</field>
+    <field name="model">gt.authorize.production.wizard</field>
+    <field name="arch" type="xml">
+      <form>
+        <div class="alert alert-danger" role="alert">
+          Production transactions can move real funds. Confirm only after verifying each requirement.
+        </div>
+        <group>
+          <field name="provider_id"/>
+          <field name="company_id"/>
+          <field name="journal_id"/>
+        </group>
+        <ul>
+          <li>I verified the merchant account, USD journal and outstanding accounts.</li>
+          <li>I require valid customer authorization and independent refund approval.</li>
+          <li>I accept merchant compliance responsibilities and authorize sending merchant authentication,
+            profile identifiers, amounts, transaction references and reporting queries to Authorize.Net.</li>
+        </ul>
+        <group><field name="acknowledged"/></group>
+        <footer>
+          <button name="action_confirm" type="object" class="btn-danger" string="Authenticate and Enable"
+                  invisible="not acknowledged"/>
+          <button special="cancel" string="Cancel"/>
+        </footer>
+      </form>
+    </field>
+  </record>
   <record id="provider_settings" model="ir.ui.view">
     <field name="name">payment.provider.invoice.capture</field>
     <field name="model">payment.provider</field>
@@ -21,8 +49,7 @@
             </div>
             <field name="gt_enabled" readonly="is_live"/>
             <button name="action_gt_enable" type="object" string="Enable Production" class="btn-danger"
-                    invisible="not is_live or gt_production"
-                    confirm="I authorize real transactions and Authorize.Net data transmission. I verified this merchant, customer authorization requirements, accounting settings, independent refund approval and merchant compliance responsibilities. Authenticate and enable production?"/>
+                    invisible="not is_live or gt_production"/>
             <button name="action_gt_suspend" type="object" string="Suspend Production" invisible="not gt_production"
                     confirm="Stop new managed dispatch? In-flight transactions and reporting may continue."/>
             <field name="gt_production" readonly="1" invisible="not is_live"/>

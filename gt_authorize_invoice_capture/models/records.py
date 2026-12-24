@@ -321,7 +321,7 @@ class Audit(models.Model):
 
     actor_id = link('res.users')
     event_at = fields.Datetime(default=fields.Datetime.now)
-    event = fields.Selection(choices('resolved reviewed created activated revoked validated cancelled configuration '
+    event = fields.Selection(choices('production_acknowledged resolved reviewed created activated revoked validated cancelled configuration '
                                      'approval_requested approved policy_approved rejected reserved claimed confirmed declined held unknown verified synchronized accounting accounting_failure released blocked stale duplicate capture_request authorization_request void_request refund_request invalidated allocated'), required=True)
     previous_state = fields.Char()
     new_state = fields.Char()

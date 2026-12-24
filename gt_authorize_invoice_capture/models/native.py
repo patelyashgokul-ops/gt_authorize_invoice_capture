@@ -46,6 +46,15 @@ class Provider(models.Model):
 
     def action_gt_enable(self):
         self._gt_admin()
+        require(self.code == 'authorize' and self.is_live and not self.gt_production,
+                'Select a suspended live Authorize.Net provider.')
+        confirmation = self.env['gt.authorize.production.wizard'].create({'provider_id': self.id})
+        return dict(type='ir.actions.act_window', res_model=confirmation._name,
+                    name=self.env._('Confirm production payments'), res_id=confirmation.id,
+                    view_mode='form', target='new')
+
+    def _gt_enable_confirmed(self):
+        self._gt_admin()
         require(self.is_live and self.active and self.code == 'authorize'
                 and not self.gt_production and self.gt_policy == 'always'
                 and self.authorize_login and self.authorize_transaction_key
@@ -60,6 +69,7 @@ class Provider(models.Model):
         super(Provider, self).write(dict(gt_scope=self.gt_scope or uuid4().hex,
                                          gt_enabled=True, gt_production=True))
         self._gt_configured()
+        self.env['gt.authorize.audit.event']._log(self, 'production_acknowledged')
         return True
 
     def action_gt_suspend(self):

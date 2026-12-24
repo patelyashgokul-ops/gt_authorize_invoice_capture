@@ -7,6 +7,45 @@ from ..services.gateway import identifier
 from ..services.validation import amount as validate_amount, access, require, validate_consent, PREFIX
 
 
+class ProductionWizard(models.TransientModel):
+    _name = 'gt.authorize.production.wizard'
+    _description = 'Confirm production payments'
+
+    provider_id = fields.Many2one('payment.provider', required=True, readonly=True)
+    company_id = fields.Many2one(related='provider_id.company_id', compute_sudo=False)
+    journal_id = fields.Many2one(related='provider_id.journal_id', compute_sudo=False)
+    revision = fields.Char(required=True, readonly=True)
+    acknowledged = fields.Boolean('I confirm all production requirements')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        values = []
+        for vals in vals_list:
+            provider = self.env['payment.provider'].browse(vals['provider_id'])
+            provider._gt_admin()
+            values.append(dict(provider_id=provider.id, acknowledged=False,
+                               revision=provider.write_date.isoformat()))
+        return super().create(values)
+
+    def write(self, vals):
+        require(set(vals) == {'acknowledged'}, 'Reopen the production confirmation.')
+        return super().write(vals)
+
+    def action_confirm(self):
+        wizard = clean(self)
+        wizard.ensure_one()
+        wizard.check_access('write')
+        wizard.lock_for_update()
+        provider = wizard.provider_id
+        provider._gt_admin()
+        require(wizard.create_uid == wizard.env.user and wizard.acknowledged
+                and wizard.revision == provider.write_date.isoformat(),
+                'Review the current provider settings and confirm all production requirements.')
+        provider._gt_enable_confirmed()
+        wizard.unlink()
+        return {'type': 'ir.actions.client', 'tag': 'reload'}
+
+
 class Invoice(models.Model):
     _inherit = 'account.move'
 

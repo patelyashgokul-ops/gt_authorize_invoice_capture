@@ -1,6 +1,6 @@
 # Authorize.Net Invoice Capture
 
-Golok Technology · Odoo 20 Community · 20.0.6.0.0 · OPL-1 · USD 199
+Golok Technology · Odoo 20 Community · 20.0.6.1.0 · OPL-1 · USD 199
 
 This add-on queues USD card transactions from posted customer invoices.
 **Evaluation build. Keep production suspended.** External settlement and linked
@@ -143,8 +143,9 @@ configured separately and is outside the managed suspension control.
 For a validated deployment only, a Settings administrator in the active
 company configures a dedicated active live provider, an active card method,
 USD, both journal methods and **Always** refund approval. Save first. On
-**Invoice Capture**, **Enable Production** asks for explicit acknowledgment
-and sends an authentication check. It does not test settlement or charge a card.
+**Invoice Capture**, select **Enable Production**. Review the provider, company
+and journal, confirm all requirements and select **Authenticate and Enable**.
+This sends an authentication check. It does not test settlement or charge a card.
 Use freshly verified live tokens and consent. Check the environment before
 every confirmation. Assign separate managers for requests made by a manager.
 

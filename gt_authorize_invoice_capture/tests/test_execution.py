@@ -341,16 +341,29 @@ class TestExecution(CaptureCase):
             p.with_context(default_gt_production=True).write({'gt_production': True})
         p.write({'is_live': True})
         self.assertFalse(p.gt_enabled)
+        action = p.with_context(default_acknowledged=True).action_gt_enable()
+        confirmation = p.env[action['res_model']].browse(action['res_id'])
+        self.assertFalse(confirmation.acknowledged)
+        with patch('requests.Session.post') as blocked:
+            with self.assertRaises(ValidationError):
+                confirmation.with_context(acknowledged=True).action_confirm()
+            with self.assertRaises(AccessError):
+                confirmation.with_user(self.operator).action_confirm()
+            blocked.assert_not_called()
+        confirmation.acknowledged = True
         with patch('requests.Session.post', side_effect=TimeoutError):
             with self.assertRaises(ValidationError):
-                p.action_gt_enable()
+                confirmation.action_confirm()
         self.assertFalse(p.gt_production)
         with patch('requests.Session.post') as post:
             response = post.return_value.__enter__.return_value
             response.headers = {}
             response.status_code = 200
             response.raw.read.return_value = b'{"messages":{"resultCode":"Ok"}}'
-            p.action_gt_enable()
+            confirmation.action_confirm()
+            self.assertFalse(confirmation.exists())
+            self.assertTrue(p.env['gt.authorize.audit.event'].search_count([
+                ('provider_id', '=', p.id), ('event', '=', 'production_acknowledged')]))
             self.assertIn('authenticateTestRequest', post.call_args.kwargs['json'])
             self.assertEqual(post.call_args.args[0], 'https://api.authorize.net/xml/v1/request.api')
         self.assertTrue(p.gt_production)
