@@ -123,20 +123,18 @@ transactions require review. No automatic external refund adoption is provided.
 
 ## Troubleshooting
 
-| Symptom | Safe next step |
-|---|---|
-| No eligible card | Use Odoo's native sandbox checkout or saved payment method flow with tokenization enabled. Verify the active card belongs to the same merchant, company and exact customer. This add-on cannot create card profiles. |
-| No consent | Verify the signed terms, card, permitted amount and dates. Have a manager activate the consent. Replace revoked or expired consent. |
-| Unsupported currency | Use USD for the company, invoice, journal and provider. Do not convert an authorization. |
-| Journal error | Check the provider receipt method, manual outbound method, outstanding accounts and customer receivable. |
-| Authorization expired | Verify release with the processor before considering a new authorization. Never capture a stale hold. |
-| Held or unknown | Stop collection and refund attempts. Ask a manager to verify the original reference and escalate ambiguous evidence. |
-| Refund exceeds balance | Refresh eligibility and compare settled value, processor credits and unresolved commitments. Check the credit note residual. |
-| Approval required | A separate manager reviews **Refunds awaiting my review**. Rejection requires a reason. Execution remains a separate action. |
-| Refund pending settlement | Check the original refund operation. Wait for a verified settlement date. Do not issue another credit. |
-| Locked period | Ask an accountant to review the posting period and company locks. Do not override the date. |
-| Missing accounting | After confirming processor acceptance and fixing the cause, recover accounting from the exception. Verify one payment and the document residual. |
-| Reporting unavailable | Check the sandbox configuration and reporting access. A local refresh cannot refresh processor evidence. Escalate incomplete history. |
+- **No eligible card** — Use Odoo's native sandbox checkout or saved payment method flow with tokenization enabled. Verify the active card belongs to the same merchant, company and exact customer. This add-on cannot create card profiles.
+- **No consent** — Verify the signed terms, card, permitted amount and dates. Have a manager activate the consent. Replace revoked or expired consent.
+- **Unsupported currency** — Use USD for the company, invoice, journal and provider. Do not convert an authorization.
+- **Journal error** — Check the provider receipt method, manual outbound method, outstanding accounts and customer receivable.
+- **Authorization expired** — Verify release with the processor before considering a new authorization. Never capture a stale hold.
+- **Held or unknown** — Stop collection and refund attempts. Ask a manager to verify the original reference and escalate ambiguous evidence.
+- **Refund exceeds balance** — Refresh eligibility and compare settled value, processor credits and unresolved commitments. Check the credit note residual.
+- **Approval required** — A separate manager reviews **Refunds awaiting my review**. Rejection requires a reason. Execution remains a separate action.
+- **Refund pending settlement** — Check the original refund operation. Wait for a verified settlement date. Do not issue another credit.
+- **Locked period** — Ask an accountant to review the posting period and company locks. Do not override the date.
+- **Missing accounting** — After confirming processor acceptance and fixing the cause, recover accounting from the exception. Verify one payment and the document residual.
+- **Reporting unavailable** — Check the sandbox configuration and reporting access. A local refresh cannot refresh processor evidence. Escalate incomplete history.
 
 Merchants control native credential access, consent retention, payment
 security and applicable compliance. This module excludes ACH, recurring or
