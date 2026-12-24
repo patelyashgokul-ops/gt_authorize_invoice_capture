@@ -1,0 +1,88 @@
+<templates>
+  <t t-name="gt_authorize_invoice_capture.Operations">
+    <main class="o_gt_ops h-100 overflow-auto">
+      <t t-set="f" t-value="this.filters()"/>
+      <t t-set="d" t-value="this.data()"/>
+      <div class="gt_wrap">
+        <header class="d-flex justify-content-between align-items-center gap-3 flex-wrap mb-3">
+          <div><h1 class="mb-1">Authorize.Net Operations</h1>Payment Control &amp; Financial Recovery</div>
+          <button class="btn btn-primary" t-on-click="() => this.load()" t-att-disabled="this.busy()">
+            <i class="fa fa-refresh me-2"/>Refresh local data
+          </button>
+        </header>
+        <fieldset class="gt_filters gt_panel" t-att-disabled="this.busy()">
+          <label>Company<select class="form-select" t-on-change="ev => this.load({company: +ev.target.value})">
+            <option t-foreach="this.companies" t-as="c" t-key="c.id" t-att-value="c.id" t-att-selected="f.company === c.id" t-esc="c.name"/>
+          </select></label>
+          <label>Environment<select class="form-select" t-on-change="ev => this.load({environment: ev.target.value})">
+            <option value="sandbox" t-att-selected="f.environment === 'sandbox'">Sandbox</option>
+            <option value="production" t-att-selected="f.environment === 'production'">Production · read only</option>
+          </select></label>
+          <label>Provider / merchant<select class="form-select" t-on-change="ev => this.load({merchant: ev.target.value})">
+            <option value="" t-att-selected="!f.merchant">All visible merchants</option>
+            <t t-if="d"><option t-foreach="d.choices" t-as="m" t-key="m[1]" t-att-value="m.join('/')" t-att-selected="m.join('/') === f.merchant">#<t t-esc="m[0]"/> · <t t-esc="m[1].slice(0, 10)"/></option></t>
+          </select></label>
+          <label>Activity period<select class="form-select" t-on-change="ev => this.load(this.period(ev.target.value))">
+            <option value="today" t-att-selected="f.preset === 'today'">Today</option>
+            <option value="week" t-att-selected="f.preset === 'week'">Last 7 days</option>
+            <option value="month" t-att-selected="f.preset === 'month'">This month</option>
+            <option value="previous" t-att-selected="f.preset === 'previous'">Last month</option>
+            <option value="custom" t-att-selected="f.preset === 'custom'" disabled="disabled">Custom dates</option>
+          </select></label>
+          <label>From<input class="form-control" type="date" t-att-value="f.start" t-on-change="ev => this.load({start: ev.target.value, preset: 'custom'})"/></label>
+          <label>Through<input class="form-control" type="date" t-att-value="f.end" t-on-change="ev => this.load({end: ev.target.value, preset: 'custom'})"/></label>
+        </fieldset>
+        <p class="alert alert-danger mt-2" role="alert" t-if="this.error()" t-esc="this.error()"/>
+        <p role="status" class="mt-2" t-if="this.busy()">Reading local payment records…</p>
+        <t t-if="d">
+          <div class="d-flex flex-wrap gap-3 my-3 text-muted">
+            <span>Refreshed <t t-esc="this.stamp(d.refreshed)"/> · <t t-esc="d.zone"/></span>
+            <span>Latest successful processor poll · <t t-esc="this.stamp(d.sync)"/></span>
+            <strong t-if="d.stale" class="text-warning-emphasis">Stale evidence · processor status may have changed</strong>
+          </div>
+          <p class="alert alert-info" t-if="!d.count">No payment operations are available for the selected company and environment.</p>
+          <t t-foreach="[true, false]" t-as="history" t-key="history">
+            <h2 t-if="history">Period activity · USD</h2>
+            <h2 t-else="">Current exposure · all dates</h2>
+            <div class="gt_cards">
+              <t t-foreach="d.cards" t-as="card" t-key="card.key">
+                <button t-if="card.historical === history" class="gt_panel text-start" t-att-data-key="card.key" t-on-click="() => this.open(card)">
+                  <i class="fa fa-angle-right float-end"/><span t-esc="card.title"/>
+                  <strong t-esc="card.amount === null || card.key === 'unknown' ? card.count : this.money(card.amount)"/>
+                  <small t-if="card.key === 'unknown'">At risk · <t t-esc="this.money(card.amount)"/></small>
+                  <small t-elif="card.amount !== null"><t t-esc="card.count"/> operations</small>
+                </button>
+              </t>
+            </div>
+            <p t-if="history" class="text-muted mt-2">Gross captures by first confirmation. Net by settlement date, excluding fees and bank funding adjustments.</p>
+          </t>
+          <div class="gt_bottom">
+            <section class="gt_panel">
+              <h2>Action required</h2>
+              <p t-if="!d.work.length">No open items in the selected scope.</p>
+              <small t-else="">Oldest items first within each priority · up to four per group</small>
+              <button class="gt_row" t-foreach="d.work" t-as="r" t-key="r.model + r.id" t-on-click="() => this.open(r)">
+                <span><b t-esc="r.label"/><br/><t t-esc="r.invoice"/> · <t t-esc="r.partner"/><br/><small><t t-esc="this.stamp(r.since)"/> · <t t-esc="r.owner"/></small></span>
+                <span class="text-end"><b t-esc="this.money(r.amount)"/><br/><t t-esc="r.state"/><br/><span class="text-primary">Open record ›</span></span>
+              </button>
+            </section>
+            <section class="gt_panel">
+              <h2>Verified settlements</h2>
+              <p>Captures and refunds by settlement date</p>
+              <p t-if="!d.chart.length" class="text-muted">No verified settlements in this period.</p>
+              <div class="gt_chart">
+                <div t-foreach="d.chart" t-as="point" t-key="point.day" class="mb-3">
+                  <b t-esc="this.date(point.day)"/><span t-if="d.unit === 'month'"> · month</span>
+                  <div>Captures <span class="float-end" t-esc="this.money(point.captures)"/></div>
+                  <div class="gt_bar bg-success" t-att-style="'width:' + point.captures * 100 / d.peak + '%'"/>
+                  <div>Refunds <span class="float-end" t-esc="this.money(point.refunds)"/></div>
+                  <div class="gt_bar bg-info" t-att-style="'width:' + point.refunds * 100 / d.peak + '%'"/>
+                </div>
+              </div>
+            </section>
+          </div>
+        </t>
+      </div>
+    </main>
+  </t>
+</templates>
