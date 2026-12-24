@@ -140,8 +140,9 @@ refunds against merchant reports before considering live operation. Do not
 switch a provider with history between environments. Native checkout is
 configured separately and is outside the managed suspension control.
 
-For a validated deployment only, a Settings administrator in the active
-company configures a dedicated active live provider, an active card method,
+For a validated deployment only, use a Settings administrator with access
+to the active company's accounting journals, payment methods and outstanding
+accounts. Configure a dedicated active live provider, an active card method,
 USD, both journal methods and **Always** refund approval. Save first. On
 **Invoice Capture**, select **Enable Production**. Review the provider, company
 and journal, confirm all requirements and select **Authenticate and Enable**.
