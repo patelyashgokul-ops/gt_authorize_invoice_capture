@@ -10,7 +10,7 @@
             <i class="fa fa-refresh me-2"/>Refresh local data
           </button>
         </header>
-        <fieldset class="gt_filters gt_panel" t-att-disabled="this.busy()">
+        <fieldset t-key="this.reset()" class="gt_filters gt_panel" t-att-disabled="this.busy()">
           <label>Company<select class="form-select" t-on-change="ev => this.load({company: +ev.target.value})">
             <option t-foreach="this.companies" t-as="c" t-key="c.id" t-att-value="c.id" t-att-selected="f.company === c.id" t-esc="c.name"/>
           </select></label>
@@ -47,10 +47,10 @@
             <div class="gt_cards">
               <t t-foreach="d.cards" t-as="card" t-key="card.key">
                 <button t-if="card.historical === history" class="gt_panel text-start" t-att-data-key="card.key" t-on-click="() => this.open(card)">
-                  <i class="fa fa-angle-right float-end"/><span t-esc="card.title"/>
+                  <span aria-hidden="true" class="float-end text-primary">↗</span><span t-esc="card.title"/>
                   <strong t-esc="card.amount === null || card.key === 'unknown' ? card.count : this.money(card.amount)"/>
                   <small t-if="card.key === 'unknown'">At risk · <t t-esc="this.money(card.amount)"/></small>
-                  <small t-elif="card.amount !== null"><t t-esc="card.count"/> operations</small>
+                  <small t-elif="card.amount !== null"><t t-if="card.count === 1">1 operation</t><t t-else=""><t t-esc="card.count"/> operations</t></small>
                 </button>
               </t>
             </div>

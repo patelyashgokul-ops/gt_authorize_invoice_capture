@@ -196,7 +196,7 @@ class Original(models.Model):
                 or (mode != 'void' and self.available_refund > 0
                     and (mode == 'partial' or (mode == 'remaining') == bool(self.confirmed_refunds))),
                 'Eligibility changed. Refresh the payment before continuing.')
-        return dict(type='ir.actions.act_window', res_model='gt.authorize.refund.wizard',
+        return dict(type='ir.actions.act_window', name=self.env._('Review sandbox reversal'), res_model='gt.authorize.refund.wizard',
                     view_mode='form', target='new', context=dict(default_original_id=self.id,
                     default_mode=mode, default_amount=self.amount if mode == 'void' else
                     (0 if mode == 'partial' else self.available_refund)))
@@ -526,7 +526,7 @@ class RefundRequest(models.Model):
     def action_reject(self, reason=None):
         self._guard('manager', ['submitted'])
         if reason is None:
-            return dict(type='ir.actions.act_window', res_model='gt.authorize.refund.wizard',
+            return dict(type='ir.actions.act_window', name=self.env._('Review sandbox reversal'), res_model='gt.authorize.refund.wizard',
                         view_mode='form', target='new', context=dict(default_mode='reject',
                         default_original_id=self.original_id.id, default_request_id=self.id))
         require(reason in ('insufficient_evidence', 'incorrect_amount', 'policy'), 'Choose a rejection reason.')

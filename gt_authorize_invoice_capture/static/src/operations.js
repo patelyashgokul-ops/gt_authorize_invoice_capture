@@ -20,13 +20,14 @@ export class Operations extends Component {
         this.data = signal(null);
         this.error = signal("");
         this.busy = signal(false);
+        this.reset = signal(0);
         this.filters = signal({ company: user.activeCompany.id, environment: "sandbox",
             merchant: "", ...this.period("month") });
         onMounted(() => this.load());
     }
 
     period(preset) {
-        const today = DateTime.local();
+        const today = DateTime.now().setZone(user.tz || "UTC");
         let start = today.startOf("month");
         let end = today.endOf("month");
         if (preset === "today" || preset === "week") {
@@ -61,6 +62,7 @@ export class Operations extends Component {
             this.data.set(result);
             this.filters.set(f);
         } catch (error) {
+            this.reset.set(this.reset() + 1);
             if (error?.data?.name === "odoo.exceptions.AccessError") {
                 this.data.set(null);
                 this.error.set(_t("Access denied. Check your payment role and active companies."));
@@ -78,7 +80,7 @@ export class Operations extends Component {
     }
 
     stamp(value) {
-        return value ? formatDateTime(deserializeDateTime(value)) : _t("No successful poll");
+        return value ? formatDateTime(deserializeDateTime(value, { tz: this.data().zone })) : _t("No successful poll");
     }
 
     date(value) {

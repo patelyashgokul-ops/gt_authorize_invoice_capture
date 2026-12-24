@@ -4,15 +4,15 @@
     <field name="model">gt.authorize.refund.wizard</field>
     <field name="arch" type="xml">
       <form string="Confirm Sandbox Reversal">
-        <group col="4">
+        <group><group>
           <field name="original_id" readonly="1" force_save="1"/>
           <field name="request_id" invisible="1" force_save="1"/>
           <field name="mode" readonly="1" force_save="1"/>
           <field name="invoice_id"/><field name="partner_id"/>
           <field name="currency_id"/><field name="original_amount"/>
-          <field name="processor_reference"/><field name="processor_status"/>
+          </group><group><field name="processor_reference"/><field name="processor_status"/>
           <field name="masked_card"/><field name="submitted_at"/>
-          <field name="scope"/><field name="environment"/>
+          <field name="scope"/><field name="environment"/></group>
         </group>
         <group col="4" invisible="mode in ['void','reject']">
           <field name="settled_at"/><field name="deadline"/>
