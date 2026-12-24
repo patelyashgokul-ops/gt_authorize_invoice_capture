@@ -109,6 +109,10 @@ class TestDashboard(CaptureCase):
 
     def test_wizard_isolation(self):
         op = self.settled()
+        preview = self.env['gt.authorize.refund.wizard'].with_user(self.operator).create(
+            dict(original_id=op.id, mode='partial', amount=10))
+        self.assertEqual(preview.policy, 'always')
+        self.assertTrue(preview.needs_approval)
         other = self.env(user=self.other, context={'allowed_company_ids': [self.b.id]})
         with self.assertRaises(AccessError), self.env.cr.savepoint():
             other['gt.authorize.invoice.payment.wizard'].create(dict(

@@ -570,8 +570,20 @@ class Wizard(models.TransientModel):
     confirmed_refunds = fields.Monetary(related='original_id.confirmed_refunds', compute_sudo=False)
     reserved_refunds = fields.Monetary(related='original_id.reserved_refunds', compute_sudo=False)
     available_refund = fields.Monetary(related='original_id.available_refund', compute_sudo=False)
-    policy = fields.Selection(related='original_id.provider_id.gt_policy', compute_sudo=False)
-    threshold = fields.Float(related='original_id.provider_id.gt_threshold', compute_sudo=False)
+    policy = fields.Selection(selection=lambda self: self.env['payment.provider']._fields['gt_policy']._description_selection(self.env),
+                              compute='_policy_values',
+                              compute_sudo=False)
+    threshold = fields.Float(compute='_policy_values')
+
+    @api.depends('original_id')
+    def _policy_values(self):
+        # Billing users may review these two settings without provider administration.
+        for wizard in self:
+            if wizard.original_id:
+                access(wizard.original_id, 'operator')
+            provider = wizard.original_id.provider_id.sudo()
+            wizard.policy = provider.gt_policy
+            wizard.threshold = provider.gt_threshold
 
     @api.constrains('original_id', 'request_id', 'credit_note_id')
     def _check_documents(self):
