@@ -14,13 +14,14 @@
     <field name="arch" type="xml">
       <form>
         <h3>Authorize.Net Sandbox</h3>
+        <p>Submitting queues the operation. Check the processor result before collecting again.</p>
         <group col="4">
           <field name="invoice_id" readonly="1" force_save="1"/>
           <field name="company_id"/><field name="partner_id"/><field name="currency_id"/>
           <field name="total"/><field name="residual"/><field name="reserved"/><field name="available"/>
           <field name="eligible_ids" invisible="1"/>
           <field name="consent_id" domain="[('id','in',eligible_ids)]" options="{'no_create':True}"/>
-          <field name="provider_id"/><field name="card"/><field name="amount"/>
+          <field name="consent_state"/><field name="provider_id"/><field name="card"/><field name="amount"/>
         </group>
         <group><field name="kind" widget="radio"/><field name="confirmed"/></group>
         <footer>
@@ -42,7 +43,7 @@
       <xpath expr="//sheet/notebook" position="inside">
         <page string="Authorize.Net" groups="gt_authorize_invoice_capture.reader" invisible="move_type != 'out_invoice'">
           <group col="4">
-            <field name="gt_authorized" string="Authorized"/>
+            <field name="amount_residual" string="Invoice residual"/><field name="gt_authorized" string="Authorized"/>
             <field name="gt_captured" string="Captured (includes unsettled)"/>
             <field name="gt_pending" string="Awaiting accounting"/>
             <field name="gt_blocked" string="Processing or unknown"/>

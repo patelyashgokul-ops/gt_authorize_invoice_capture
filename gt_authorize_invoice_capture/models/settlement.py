@@ -76,6 +76,9 @@ class Observation(models.Model):
 class Review(models.Model):
     _inherit = 'gt.authorize.exception'
 
+    processor_reference = fields.Char(related='operation_id.processor_reference', compute_sudo=False)
+    processor_status = fields.Selection(related='operation_id.processor_status', compute_sudo=False)
+    accounting_status = fields.Selection(related='operation_id.accounting_status', compute_sudo=False)
     occurrences = fields.Integer(default=1)
     activity_id = fields.Many2one('mail.activity', ondelete='set null')
     partner_id = fields.Many2one(related='operation_id.partner_id')

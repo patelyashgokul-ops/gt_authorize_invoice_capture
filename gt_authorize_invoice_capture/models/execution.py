@@ -232,6 +232,8 @@ class Execution(models.Model):
             values.update(authorized_at=self.submitted_at, expires_at=self.submitted_at + timedelta(days=30))
         else:
             require(status in CAPTURED and number, 'Invalid capture.')
+            if not self.captured_at:
+                values['captured_at'] = now()
             if tx.state != 'done':
                 tx._set_done()
             if self.accounting_status == 'not_required':

@@ -7,6 +7,16 @@
       <xpath expr="//notebook" position="inside">
         <page string="Invoice Capture" invisible="code != 'authorize'" groups="base.group_system">
           <group>
+            <div class="alert alert-info" role="status" colspan="2">
+              <strong>Sandbox setup checklist</strong>
+              <ul class="mb-0">
+                <li>Configure native sandbox credentials, an active card method and USD only.</li>
+                <li>Match the company and merchant. Use a USD bank journal with separate outstanding receipt and payment accounts.</li>
+                <li>Choose the approval policy and assign independent managers.</li>
+                <li>Review the reporting schedule under Scheduled Actions before enabling it.</li>
+              </ul>
+              Production execution is disabled. These steps do not test connectivity.
+            </div>
             <field name="gt_enabled"/>
             <field name="gt_production" readonly="1" invisible="not is_live"/>
             <field name="gt_policy"/>

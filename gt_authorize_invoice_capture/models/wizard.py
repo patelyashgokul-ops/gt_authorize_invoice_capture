@@ -57,6 +57,7 @@ class Wizard(models.TransientModel):
     eligible_ids = fields.Many2many('gt.authorize.consent', compute='_choices')
     consent_id = fields.Many2one('gt.authorize.consent', required=True)
     provider_id = fields.Many2one(related='consent_id.provider_id')
+    consent_state = fields.Selection(related='consent_id.state', compute_sudo=False)
     card = fields.Char(compute='_choices')
     amount = fields.Monetary(required=True)
     kind = fields.Selection([('authorize', 'Authorize only — reserve funds'),

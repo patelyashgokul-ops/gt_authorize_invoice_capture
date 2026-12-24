@@ -385,6 +385,10 @@ class RefundRequest(models.Model):
     approval_hash = fields.Char()
     invalidation = fields.Char()
     rejection = fields.Char()
+    settlement_date = fields.Datetime(related='original_id.settled_at', compute_sudo=False)
+    commitments = fields.Monetary(related='original_id.reserved_refunds', compute_sudo=False)
+    remaining = fields.Monetary(related='original_id.available_refund', compute_sudo=False)
+    accepted = fields.Monetary(related='original_id.confirmed_refunds', compute_sudo=False)
     original_reference = fields.Char(related='original_id.processor_reference')
     environment = fields.Selection(related='original_id.environment')
     processor_status = fields.Selection(related='operation_id.processor_status')
@@ -476,7 +480,7 @@ class RefundRequest(models.Model):
                     'Approval no longer valid.')
 
     def _invalidate(self):
-        self._change('invalidated', state='cancelled', invalidation='Review evidence and create a new request.')
+        self._change('invalidated', state='cancelled', invalidation='Payment eligibility, supporting evidence or approval terms could not be revalidated. Verify the original payment before replacing this request.')
         self.original_id._issue('refund_approval_invalid')
 
     def _review(self, state):
