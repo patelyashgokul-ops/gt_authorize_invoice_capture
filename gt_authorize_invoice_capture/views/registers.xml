@@ -237,6 +237,8 @@
         <field name="original_id"/>
         <field name="invoice_id"/>
         <field name="partner_id"/>
+        <field name="reason"/><field name="requested_by"/>
+        <field name="requested_at" optional="show"/>
         <field name="currency_id" column_invisible="True"/>
         <field name="amount"/>
         <field name="company_id"/>

@@ -68,13 +68,15 @@ class Operations(models.Model):
 
         def queue(model, domain, label, order='id', limit=4):
             records = model.search(domain, order=order, limit=limit)
+            states = dict(model._fields['state']._description_selection(model.env))
             for rec in records:
                 issue = model == issues
                 user = rec.responsible_id if issue else rec.requested_by
                 work.append(dict(model=model._name, id=rec.id, invoice=rec.invoice_id.display_name,
                                  partner=rec.partner_id.display_name, amount=rec.amount,
-                                 label=label or categories[rec.category], owner=user.name or '',
-                                 state=dict(rec._fields['state']._description_selection(rec.env))[rec.state],
+                                 label=(unknown_labels[rec.kind] if model == ops and rec.state == 'unknown'
+                                        else label or categories[rec.category]), owner=user.name or '',
+                                 state=states[rec.state],
                                  since=rec.create_date))
 
         captures = base + [('kind', 'in', ['capture', 'authorize_capture'])]
@@ -99,7 +101,11 @@ class Operations(models.Model):
         problems = unresolved + [('category', 'in', ACCOUNTING)]
         card('approval', tr('Refunds awaiting approval'), requests, approvals)
         card('accounting', tr('Accounting exceptions'), issues, problems)
-        queue(ops, unknown, tr('Unknown outcome · verify before retrying'))
+        unknown_labels = dict.fromkeys(('authorize', 'capture', 'authorize_capture'),
+                                       tr('Unknown payment · verify before collecting'))
+        unknown_labels.update(refund=tr('Unknown refund · verify before refunding'),
+                              void=tr('Unknown void · verify original payment'))
+        queue(ops, unknown, None)
         queue(issues, problems, None)
         queue(issues, unresolved + [('category', 'not in', ACCOUNTING),
                                     ('operation_id.state', '!=', 'unknown')], None, 'severity, id')

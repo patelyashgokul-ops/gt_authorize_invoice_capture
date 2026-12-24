@@ -106,3 +106,27 @@ class TestDashboard(CaptureCase):
         self.assertEqual(self.board['work'][0]['id'], op.exception_ids.id)
         op.exception_ids.with_user(self.accountant).action_recover()
         self.assertEqual(self.read_board()['accounting']['count'], 0)
+
+    def test_wizard_isolation(self):
+        op = self.settled()
+        other = self.env(user=self.other, context={'allowed_company_ids': [self.b.id]})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            other['gt.authorize.invoice.payment.wizard'].create(dict(
+                invoice_id=self.invoice.id, consent_id=self.active.id, amount=10, kind='authorize'))
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            other['gt.authorize.refund.wizard'].create(dict(original_id=op.id, mode='partial', amount=10))
+
+    def test_currency_and_staleness(self):
+        op = self.settled()
+        op.with_user(self.manager).action_verify_processor()
+        self.read_board()
+        self.assertFalse(self.board['stale'])
+        op._change('verified', last_success=fields.Datetime.now() - timedelta(hours=2))
+        self.read_board()
+        self.assertTrue(self.board['stale'])
+        # Deliberately inconsistent imported history must stay out of USD reporting.
+        self.env.cr.execute('UPDATE gt_authorize_operation SET currency_id=%s WHERE id=%s',
+                            [self.env.ref('base.EUR').id, op.id])
+        op.invalidate_recordset(['currency_id'])
+        self.read_board()
+        self.assertFalse(self.board['count'])

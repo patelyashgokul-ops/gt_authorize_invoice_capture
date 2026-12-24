@@ -47,22 +47,30 @@ class Wizard(models.TransientModel):
     _description = 'Confirm sandbox invoice payment'
 
     invoice_id = fields.Many2one('account.move', required=True)
-    company_id = fields.Many2one(related='invoice_id.company_id')
-    partner_id = fields.Many2one(related='invoice_id.partner_id')
-    currency_id = fields.Many2one(related='invoice_id.currency_id')
-    total = fields.Monetary(related='invoice_id.amount_total')
-    residual = fields.Monetary(related='invoice_id.amount_residual')
-    reserved = fields.Monetary(related='invoice_id.gt_reserved')
-    available = fields.Monetary(related='invoice_id.gt_available')
+    company_id = fields.Many2one(related='invoice_id.company_id', compute_sudo=False)
+    partner_id = fields.Many2one(related='invoice_id.partner_id', compute_sudo=False)
+    currency_id = fields.Many2one(related='invoice_id.currency_id', compute_sudo=False)
+    total = fields.Monetary(related='invoice_id.amount_total', compute_sudo=False)
+    residual = fields.Monetary(related='invoice_id.amount_residual', compute_sudo=False)
+    reserved = fields.Monetary(related='invoice_id.gt_reserved', compute_sudo=False)
+    available = fields.Monetary(related='invoice_id.gt_available', compute_sudo=False)
     eligible_ids = fields.Many2many('gt.authorize.consent', compute='_choices')
     consent_id = fields.Many2one('gt.authorize.consent', required=True)
-    provider_id = fields.Many2one(related='consent_id.provider_id')
+    provider_id = fields.Many2one(related='consent_id.provider_id', compute_sudo=False)
     consent_state = fields.Selection(related='consent_id.state', compute_sudo=False)
     card = fields.Char(compute='_choices')
     amount = fields.Monetary(required=True)
     kind = fields.Selection([('authorize', 'Authorize only — reserve funds'),
                              ('authorize_capture', 'Authorize and capture — collect payment')], required=True)
     confirmed = fields.Boolean('I confirm this sandbox operation and amount')
+
+    @api.constrains('invoice_id', 'consent_id')
+    def _check_documents(self):
+        for wizard in self:
+            access(wizard.invoice_id, 'operator')
+            access(wizard.consent_id)
+            require(wizard.invoice_id.company_id == wizard.consent_id.company_id,
+                    'Choose consent from the invoice company.')
 
     @api.model_create_multi
     def create(self, vals_list):

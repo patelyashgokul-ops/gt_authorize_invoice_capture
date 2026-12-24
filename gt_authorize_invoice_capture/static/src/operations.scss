@@ -16,8 +16,8 @@
     select, input { margin-top: 5px; min-height: 36px; }
     button.gt_panel { border-top: 3px solid $o-brand-primary; }
     .gt_cards strong { display: block; font-size: 1.55rem; margin: 5px 0; font-variant-numeric: tabular-nums; }
-    [data-key="net"] { border-top: 3px solid $success; }
-    [data-key="unknown"], [data-key="accounting"] { border-top: 3px solid $warning; }
+    button.gt_panel[data-key="net"] { border-top: 3px solid $success; }
+    button.gt_panel[data-key="unknown"], button.gt_panel[data-key="accounting"] { border-top: 3px solid $warning; }
     .gt_bottom { margin-top: 20px; grid-template-columns: 3fr 2fr; align-items: start; }
     .gt_row {
         display: flex; width: 100%; justify-content: space-between; gap: 12px;
