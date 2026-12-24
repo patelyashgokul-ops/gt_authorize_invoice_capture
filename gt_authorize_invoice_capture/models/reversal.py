@@ -69,11 +69,12 @@ class Original(models.Model):
         return self.sudo().child_ids.filtered(lambda o: o.kind == 'void'
             and o.state not in ('failed', 'cancelled', 'declined'))
 
-    def _verified_origin(self, current=None):
+    def _verified_origin(self, current=None, *, reporting=False):
         self.invoice_id._gt_fence()
         self.lock_for_update()
         p = self.provider_id
-        provider_ready(p)
+        if not reporting:
+            provider_ready(p)
         self.token_id._gt_validate(p, self.partner_id)
         self._check_owner()
         tx = self.transaction_id
@@ -112,7 +113,7 @@ class Original(models.Model):
         return Gateway(self)
 
     def _evidence(self, current=None, recovery=False, verified=None):
-        gateway = self._verified_origin(current)
+        gateway = self._verified_origin(current, reporting=recovery or bool(verified))
         if verified:
             gateway, result = verified
         else:
@@ -355,7 +356,7 @@ class Original(models.Model):
         result = Result()
         try:
             if op.kind == 'void':
-                result = parent._verified_origin(op).verify()
+                result = parent._verified_origin(op, reporting=True).verify()
             else:
                 credits, gateway = parent._evidence(op, recovery=True)
                 matches = [(ref, row) for ref, row in credits.items() if row[2] == op.merchant_ref]

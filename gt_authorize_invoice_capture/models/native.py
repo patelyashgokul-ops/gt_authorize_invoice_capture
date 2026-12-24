@@ -46,7 +46,7 @@ class Provider(models.Model):
 
     def action_gt_enable(self):
         self._gt_admin()
-        require(self.is_live and self.active and self.code == 'authorize' and self.gt_scope
+        require(self.is_live and self.active and self.code == 'authorize'
                 and not self.gt_production and self.gt_policy == 'always'
                 and self.authorize_login and self.authorize_transaction_key
                 and self.available_currency_ids == self.env.ref('base.USD') == self.company_id.currency_id
@@ -57,7 +57,8 @@ class Provider(models.Model):
             ('authorize_login', '=ilike', self.authorize_login)]), 'Duplicate live merchant.')
         self._gt_methods()
         require(authenticate(self), 'Merchant authentication failed. Verify native credentials.')
-        super(Provider, self).write(dict(gt_enabled=True, gt_production=True))
+        super(Provider, self).write(dict(gt_scope=self.gt_scope or uuid4().hex,
+                                         gt_enabled=True, gt_production=True))
         self._gt_configured()
         return True
 
@@ -76,7 +77,7 @@ class Provider(models.Model):
     def write(self, vals):
         if 'gt_scope' in vals:
             raise AccessError('Merchant identifiers are generated internally.')
-        if vals.get('gt_production'):
+        if 'gt_production' in vals and vals['gt_production'] is not False:
             self.check_access('write')
             require(False, 'Use the dedicated production confirmation.')
         if vals.get('gt_enabled') is False or vals.get('gt_production') is False:
