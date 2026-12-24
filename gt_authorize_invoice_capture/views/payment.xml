@@ -18,12 +18,12 @@
         <group col="4">
           <field name="invoice_id" readonly="1" force_save="1"/>
           <field name="company_id"/><field name="partner_id"/><field name="currency_id"/>
-          <field name="total"/><field name="residual"/><field name="reserved"/><field name="available"/>
+          <field name="total"/><field name="residual"/><field name="reserved" string="Reserved"/><field name="available" string="Available to collect"/>
           <field name="eligible_ids" invisible="1"/>
           <field name="consent_id" domain="[('id','in',eligible_ids)]" options="{'no_create':True}"/>
-          <field name="consent_state"/><field name="provider_id"/><field name="card"/><field name="amount"/>
+          <field name="consent_state" string="Consent status"/><field name="provider_id"/><field name="card"/><field name="amount"/>
         </group>
-        <group><field name="kind" widget="radio"/><field name="confirmed"/></group>
+        <group><field name="kind" string="Operation" widget="radio"/><field name="confirmed"/></group>
         <footer>
           <button name="action_submit" type="object" string="Queue Sandbox Payment" class="btn-primary" invisible="not confirmed"/>
           <button special="cancel" string="Cancel"/>
