@@ -41,16 +41,29 @@ class Batch(models.Model):
     coverage = fields.Selection([('partial', 'Incomplete'), ('listed', 'Batch list checked')])
     _identity = models.Constraint('UNIQUE(scope, environment, batch_ref)', 'Batch already tracked.')
 
-    @api.depends('operation_ids.processor_status', 'operation_ids.exception_ids.state', 'reported_count')
+    @api.depends('operation_ids.processor_status', 'operation_ids.amount',
+                 'operation_ids.exception_ids.state', 'reported_count')
     def _totals(self):
+        # Aggregate in PostgreSQL without loading every transaction in the register.
+        domain = [('batch_id', 'in', self.ids)]
+        totals = {batch.id: [0, 0, 0, 0] for batch in self}
+        rows = self.env[OP]._read_group(domain, ['batch_id', 'processor_status'], ['amount:sum', '__count'])
+        for batch, status, amount, count in rows:
+            values = totals[batch.id]
+            if status == 'settled':
+                values[0] += amount
+            elif status == 'refunded':
+                values[1] += amount
+            values[2] += count
+        issues = self.env['gt.authorize.exception']._read_group(
+            [('operation_id.batch_id', 'in', self.ids), ('state', '!=', 'resolved')],
+            ['operation_id'], ['__count'])
+        for operation, count in issues:
+            totals[operation.batch_id.id][3] += count
         for batch in self:
-            ops = batch.operation_ids
-            batch.captures = sum(ops.filtered(lambda o: o.processor_status == 'settled').mapped('amount'))
-            batch.refunds = sum(ops.filtered(lambda o: o.processor_status == 'refunded').mapped('amount'))
+            batch.captures, batch.refunds, batch.managed_count, batch.issue_count = totals[batch.id]
             batch.net = batch.captures - batch.refunds
-            batch.managed_count = len(ops)
-            batch.unmatched = max(0, batch.reported_count - len(ops))
-            batch.issue_count = len(ops.exception_ids.filtered(lambda e: e.state != 'resolved'))
+            batch.unmatched = max(0, batch.reported_count - batch.managed_count)
 
 
 class Observation(models.Model):

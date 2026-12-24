@@ -62,7 +62,7 @@ class Wizard(models.TransientModel):
     amount = fields.Monetary(required=True)
     kind = fields.Selection([('authorize', 'Authorize only — reserve funds'),
                              ('authorize_capture', 'Authorize and capture — collect payment')], required=True)
-    live = fields.Boolean(related='consent_id.provider_id.is_live', compute_sudo=False)
+    live = fields.Boolean(compute='_choices')
     confirmed = fields.Boolean('I confirm this operation and amount')
 
     @api.constrains('invoice_id', 'consent_id')
@@ -104,6 +104,9 @@ class Wizard(models.TransientModel):
     def _choices(self):
         for w in self:
             w.eligible_ids = w._eligible(w.invoice_id) if w.invoice_id else False
+            # Operators can see the environment of an eligible consent, never provider credentials.
+            w.live = bool(w.consent_id and w.consent_id in w.eligible_ids
+                          and w.consent_id.provider_id.sudo().is_live)
             suffix = (w.consent_id.token_id.payment_details or '')[-4:]
             w.card = 'Card •••• ' + (suffix if suffix.isdigit() else '')
 

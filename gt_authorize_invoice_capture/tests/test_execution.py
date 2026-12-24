@@ -357,8 +357,9 @@ class TestExecution(CaptureCase):
         with self.assertRaises(ValidationError):
             self.charge()
         self.token = self.make_token(p)
-        self.active = self.consent()
+        self.active = self.consent(token_id=self.token.id)
         self.active.with_user(self.manager).action_activate()
+        self.assertTrue(self.wizard().live)
         op = self.queue()
         self.assertEqual(op.environment, 'production')
         self.assertTrue(op._claim())
