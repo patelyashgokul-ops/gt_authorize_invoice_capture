@@ -36,6 +36,14 @@ class Protected(models.AbstractModel):
     company_id = link('res.company', readonly=True)
     _reference_unique = models.Constraint('UNIQUE(name)', 'Reference already used.')
 
+    @api.model
+    def load(self, fields, data):
+        # Reject protected columns before the importer resolves relational data.
+        self.check_access('create')
+        if not self._inputs or any(path.split('/')[0] not in self._inputs | {'id'} for path in fields):
+            raise AccessError(self.env._('Import only original request details.'))
+        return super().load(fields, data)
+
     @api.model_create_multi
     def create(self, vals_list):
         target = clean(self)

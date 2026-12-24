@@ -18,6 +18,12 @@ class Provider(models.Model):
     gt_scope = fields.Char(copy=False, readonly=True)
     _gt_unique_scope = models.Constraint('UNIQUE(gt_scope)', 'Merchant scope must be unique.')
 
+    @api.model
+    def load(self, fields, data):
+        if {'gt_enabled', 'gt_scope', 'gt_production'}.intersection(fields):
+            raise AccessError(self.env._('Manage invoice payment activation on the provider form.'))
+        return super().load(fields, data)
+
     def _gt_environment(self):
         return 'production' if self.is_live else 'sandbox'
 
@@ -135,6 +141,12 @@ class Token(models.Model):
     _inherit = 'payment.token'
 
     gt_scope = fields.Char(readonly=True, copy=False)
+
+    @api.model
+    def load(self, fields, data):
+        if 'gt_scope' in fields:
+            raise AccessError(self.env._('Merchant binding is internal.'))
+        return super().load(fields, data)
 
     @api.model_create_multi
     def create(self, vals_list):
